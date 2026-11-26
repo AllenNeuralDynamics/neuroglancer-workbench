@@ -474,6 +474,12 @@ Run from phase 1, on the MCP surface first.
   - Neuroglancer loads `#!s3://bucket/key.json` pointers (checked with the pipeline's `fused_ng.json`).
   - `aind-scratch-data` is public-read with CORS `*`, so `s3://aind-scratch-data/neuroglancer-workbench/` can
     hold states. The local `codeocean-reader` user can't write there; a role with write access is needed.
+- **MCP server: go (stdio).**
+  - Over a real stdio session, `describe_dataset` → `run_recipe` (cell passport, R1 + R3, live S3) →
+    `screenshot` → `get_view` → `share_link` all worked.
+  - Responses stay at about 4 KB (summaries, not states).
+  - The SDK is `mcp` 2.x (`MCPServer`, formerly FastMCP). Synchronous tools run in worker threads, so slow
+    renders don't block the event loop.
 - **Still open:** the live viewer from a Code Ocean cloud workstation (`--bind 0.0.0.0` plus port forwarding).
 
 **Packaging:**

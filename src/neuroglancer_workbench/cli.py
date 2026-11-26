@@ -35,6 +35,7 @@ from neuroglancer_workbench.viewers import (
     summarize,
 )
 from neuroglancer_workbench.viewers.live import DEFAULT_BIND
+from neuroglancer_workbench.workbench import PACKS_ENV, Workbench
 
 _PROJECT_TEMPLATE = """\
 schema_version: "0.1"
@@ -313,6 +314,30 @@ def _expand(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp(args: argparse.Namespace) -> int:
+    """Serve the workbench over MCP until the client disconnects.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``mcp`` arguments.
+
+    Returns
+    -------
+    int
+        0 on a clean exit, 1 if the link store setting is invalid.
+    """
+    from neuroglancer_workbench.server import serve  # noqa: PLC0415 - needs the mcp extra
+
+    try:
+        workbench = Workbench(Path(args.packs) if args.packs else None)
+    except LinkError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    serve(workbench, args.transport)
+    return 0
+
+
 def _wait_forever() -> None:
     """Block until Ctrl+C."""
     try:
@@ -465,6 +490,15 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--port", type=int, default=0, help="port (default: any free port)")
     view.add_argument("--open", action="store_true", help="open the viewer in a browser")
     view.set_defaults(func=_view)
+
+    mcp = groups.add_parser("mcp", help="run the MCP server (stdio) for coding agents")
+    mcp.add_argument(
+        "--packs", help=f"directory holding packs (default: ${PACKS_ENV} or ./projects)"
+    )
+    mcp.add_argument(
+        "--transport", choices=["stdio", "streamable-http"], default="stdio", help="MCP transport"
+    )
+    mcp.set_defaults(func=_mcp)
     return parser
 
 

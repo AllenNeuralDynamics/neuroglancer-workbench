@@ -1,0 +1,342 @@
+"""Tests for the workbench session and the MCP server built on it."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import anyio
+import pytest
+from mcp import Client
+
+from neuroglancer_workbench import cli, server
+from neuroglancer_workbench.cli import main
+from neuroglancer_workbench.engine import DirSource
+from neuroglancer_workbench.server import build_server
+from neuroglancer_workbench.viewers import S3LinkStore, ViewerError
+from neuroglancer_workbench.workbench import Workbench, WorkbenchError, default_packs_dir
+from tests.conftest import minimal_files, write_files
+from tests.test_engine import MemorySource, data_files, eng_pack_files
+from tests.test_viewers import FakeS3
+
+PROJECTS = Path(__file__).parents[1] / "projects"
+FIXTURES = PROJECTS / "hcr_ctl" / "fixtures" / "data"
+CELL = {"mouse": "800792", "cell_id": 4, "round": "R2"}
+
+
+class FakeViewer:
+    """Stands in for the live viewer."""
+
+    url = "http://127.0.0.1:1/v/x/"
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.state: dict[str, Any] = {}
+        self.history: list[dict[str, Any]] = []
+        self.fail_screenshot = False
+
+    def show(self, state: dict[str, Any]) -> None:
+        """Show a state, keeping the previous one.
+
+        Parameters
+        ----------
+        state : dict
+            State.
+        """
+        if self.state:
+            self.history.append(self.state)
+        self.state = state
+
+    def undo(self) -> bool:
+        """Restore the previous state.
+
+        Returns
+        -------
+        bool
+            Whether there was one.
+        """
+        if not self.history:
+            return False
+        self.state = self.history.pop()
+        return True
+
+    def screenshot(self, size: tuple[int, int], timeout: float) -> bytes:  # noqa: ARG002
+        """Return a fake PNG.
+
+        Parameters
+        ----------
+        size : tuple[int, int]
+            Requested size.
+        timeout : float
+            Unused.
+
+        Returns
+        -------
+        bytes
+            Image bytes.
+
+        Raises
+        ------
+        ViewerError
+            When no browser is attached.
+        """
+        if self.fail_screenshot:
+            raise ViewerError("no browser is showing the viewer")
+        return b"\x89PNG"
+
+
+def no_viewer() -> None:
+    """Simulate a missing live extra.
+
+    Raises
+    ------
+    ViewerError
+        Always.
+    """
+    raise ViewerError("the live viewer needs the live extra")
+
+
+@pytest.fixture
+def wb(monkeypatch: pytest.MonkeyPatch) -> Workbench:
+    """Return a workbench over the shipped packs, reading hcr_ctl fixtures.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Clears the link store setting.
+
+    Returns
+    -------
+    Workbench
+        The session.
+    """
+    monkeypatch.delenv("NGW_LINK_STORE", raising=False)
+    return Workbench(PROJECTS, DirSource(FIXTURES), viewer_factory=FakeViewer)
+
+
+# --- projects and datasets -----------------------------------------------------------------
+
+
+def test_projects(wb: Workbench, tmp_path: Path) -> None:
+    """Packs are listed and described; unknown and invalid packs are explained."""
+    assert [p["id"] for p in wb.list_projects()] == ["hcr_ctl"]
+    info = wb.describe_project("hcr_ctl")
+    assert info["dataset_key"] == "mouse"
+    assert info["tables"]["cell_centroids"]["available"] is True
+    assert info["tables"]["roi_quality"]["available"] is False
+    passport = next(r for r in info["recipes"] if r["id"] == "cell_passport")
+    assert passport["params"]["cell_id"]["required"] is True
+    assert passport["params"]["rounds"]["default"] == []
+    assert "description" in passport["params"]["rounds"]
+    assert passport["example"]["cell_id"] == 4
+    round_view = next(r for r in info["recipes"] if r["id"] == "round_view")
+    assert round_view["params"]["preset"]["choices"] == ["hcr.default", "hcr.pipeline"]
+    with pytest.raises(WorkbenchError, match=r"known projects: \['hcr_ctl'\]"):
+        wb.pack("nope")
+    files = minimal_files()
+    files["recipes/view.yaml"]["id"] = "other"
+    write_files(tmp_path / "broken", files)
+    listed = Workbench(tmp_path, MemorySource({})).list_projects()
+    assert "must match the file name" in listed[0]["error"]
+
+
+def test_describe_dataset(wb: Workbench) -> None:
+    """Rounds come from the catalog; genes per round from each manifest, when readable."""
+    info = wb.describe_dataset("hcr_ctl", "800792")
+    assert info["domains"]["round"][:2] == ["R1", "R2"]
+    assert info["domains"]["wavelength"]["R2"]["638"] == {"gene": "Tac"}
+    assert info["domains"]["wavelength"]["R3"].startswith("unavailable:")
+    with pytest.raises(WorkbenchError, match="no dataset '1'"):
+        wb.describe_dataset("hcr_ctl", "1")
+
+
+def test_describe_dataset_flat_and_unlabelled(tmp_path: Path) -> None:
+    """Without record-backed variables, domains are listed flat; unlabelled ones as lists."""
+    files = eng_pack_files()
+    files["project.yaml"]["domains"] = {"wavelength": {"asset": "manifest", "json_path": "genes"}}
+    files["project.yaml"]["defaults"]["round"] = "R1"
+    write_files(tmp_path / "eng", files)
+    wb = Workbench(tmp_path, MemorySource(data_files()))
+    assert wb.describe_dataset("eng", "d1")["domains"]["wavelength"] == {
+        "405": {"gene": "Rn28s"},
+        "488": {"gene": "GFP"},
+        "561": {"gene": "Slc"},
+    }
+    files["project.yaml"]["labels"] = {}
+    for recipe in ("passport", "overview"):
+        files.pop(f"recipes/{recipe}.yaml")
+    files["recipes/plain.yaml"] = {
+        "id": "plain",
+        "description": "Plain.",
+        "params": {"dataset": {"type": "str"}},
+        "build": [{"block": "view"}],
+    }
+    write_files(
+        tmp_path / "plain", {**files, "project.yaml": {**files["project.yaml"], "id": "plain"}}
+    )
+    plain = Workbench(tmp_path, MemorySource(data_files()))
+    assert plain.describe_dataset("plain", "d1")["domains"]["wavelength"] == ["405", "488", "561"]
+    files["project.yaml"]["domains"] = {"round": {"discovery": "rounds"}}
+    write_files(tmp_path / "bad", {**files, "project.yaml": {**files["project.yaml"], "id": "bad"}})
+    with pytest.raises(WorkbenchError, match="not a mapping or list"):
+        Workbench(tmp_path, MemorySource(data_files())).describe_dataset("bad", "bad")
+
+
+# --- views ---------------------------------------------------------------------------------
+
+
+def test_run_recipe_and_view(wb: Workbench) -> None:
+    """Recipes render to a summary and open in the live viewer; the view can be read back."""
+    with pytest.raises(WorkbenchError, match="no view yet"):
+        wb.get_view()
+    out = wb.run_recipe("hcr_ctl", "cell", CELL, show=False)
+    assert "viewer_url" not in out and out["ran_with"]["recipe"] == "cell"
+    assert wb.get_view()["layers"][-1]["segments"] == ["4"]
+    out = wb.run_recipe("hcr_ctl", "cell", {**CELL, "cell_id": 14})
+    assert out["viewer_url"] == FakeViewer.url
+    assert wb.open_viewer() == {"viewer_url": FakeViewer.url}
+    wb._viewer.state["layers"][-1]["segments"] = ["99"]  # the user selects another cell
+    assert wb.get_view()["layers"][-1]["segments"] == ["99"]
+    with pytest.raises(WorkbenchError, match="missing required parameter"):
+        wb.run_recipe("hcr_ctl", "cell", {"mouse": "800792"})
+
+
+def test_undo_share_and_screenshot(wb: Workbench) -> None:
+    """Undo, links and screenshots act on the live view, with clear errors before it exists."""
+    with pytest.raises(WorkbenchError, match="nothing to undo"):
+        wb.undo()
+    with pytest.raises(WorkbenchError, match="call open_viewer first"):
+        wb.screenshot()
+    wb.run_recipe("hcr_ctl", "cell", CELL)
+    wb.run_recipe("hcr_ctl", "cell", {**CELL, "cell_id": 14})
+    assert wb.undo()["summary"]["layers"][-1]["segments"] == ["4"]
+    assert wb.undo()["undone"] is False
+    link = wb.share()
+    assert link["short"] is False and link["url"].startswith("https://")
+    s3 = FakeS3()
+    wb.link_store = S3LinkStore("s3://b/p/", client=s3)
+    assert wb.share()["short"] is True
+    assert "cell" in s3.puts[0]["Metadata"]["ngw-ran-with"]
+    assert wb.screenshot(64, 32) == b"\x89PNG"
+    wb._viewer.fail_screenshot = True
+    with pytest.raises(WorkbenchError, match="no browser"):
+        wb.screenshot()
+
+
+def test_open_link(wb: Workbench) -> None:
+    """Existing links become the current view."""
+    state = {"layers": [{"name": "a", "type": "image", "source": "zarr://x"}]}
+    out = wb.open_link("https://ng/#!" + quote(json.dumps(state)))
+    assert (out["pointer"], out["viewer_url"]) == (None, FakeViewer.url)
+    assert wb.get_view()["layers"][0]["name"] == "a"
+    assert "viewer_url" not in wb.open_link("https://ng/#!" + quote(json.dumps(state)), show=False)
+    with pytest.raises(WorkbenchError, match="no Neuroglancer state"):
+        wb.open_link("https://ng/#!nothing")
+
+
+def test_without_live_viewer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the live extra, views still render and the agent is told to share a link."""
+    monkeypatch.delenv("NGW_LINK_STORE", raising=False)
+    wb = Workbench(PROJECTS, DirSource(FIXTURES), viewer_factory=no_viewer)
+    out = wb.run_recipe("hcr_ctl", "cell", CELL)
+    assert "share_link" in out["viewer_warning"]
+    with pytest.raises(WorkbenchError, match="live extra"):
+        wb.open_viewer()
+
+
+def test_default_packs_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``NGW_PACKS_DIR`` overrides ./projects."""
+    monkeypatch.delenv("NGW_PACKS_DIR", raising=False)
+    assert default_packs_dir() == Path("projects")
+    monkeypatch.setenv("NGW_PACKS_DIR", "/packs")
+    assert default_packs_dir() == Path("/packs")
+
+
+# --- MCP server ----------------------------------------------------------------------------
+
+
+def test_mcp_tools_over_the_protocol(wb: Workbench) -> None:
+    """Agents see the tools, get JSON results and readable errors, and images for screenshots."""
+
+    async def session() -> None:
+        """Drive the server through an in-process MCP client."""
+        async with Client(build_server(wb)) as client:
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert names == {
+                "list_projects",
+                "describe_project",
+                "describe_dataset",
+                "run_recipe",
+                "open_link",
+                "open_viewer",
+                "get_view",
+                "share_link",
+                "undo",
+                "screenshot",
+            }
+            calls = [
+                ("list_projects", {}),
+                ("describe_project", {"project": "hcr_ctl"}),
+                ("describe_dataset", {"project": "hcr_ctl", "dataset": "800792"}),
+                ("run_recipe", {"project": "hcr_ctl", "recipe": "cell", "params": CELL}),
+                ("open_viewer", {}),
+                ("get_view", {}),
+                ("share_link", {}),
+                ("undo", {}),
+                ("open_link", {"url": "https://ng/#!" + quote('{"layers": []}')}),
+            ]
+            for name, args in calls:
+                result = await client.call_tool(name, args)
+                assert not result.is_error, (name, result.content)
+            ran = await client.call_tool(
+                "run_recipe", {"project": "hcr_ctl", "recipe": "cell", "params": CELL}
+            )
+            assert json.loads(ran.content[0].text)["viewer_url"] == FakeViewer.url
+            shot = await client.call_tool("screenshot", {"width": 64, "height": 32})
+            assert shot.content[0].type == "image" and shot.content[0].mime_type == "image/png"
+            error = await client.call_tool("describe_project", {"project": "nope"})
+            assert error.is_error and "known projects" in error.content[0].text
+
+    anyio.run(session)
+
+
+def test_mcp_needs_extra(monkeypatch: pytest.MonkeyPatch, wb: Workbench) -> None:
+    """A clear message when the mcp extra is missing."""
+    monkeypatch.setitem(sys.modules, "mcp.server", None)
+    with pytest.raises(SystemExit, match=r"\[mcp\]"):
+        build_server(wb)
+
+
+def test_serve_and_cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """``ngw mcp`` builds a workbench over the packs and serves it."""
+    runs: list[tuple[Path, str]] = []
+
+    class FakeServer:
+        """Records how the server is run."""
+
+        def __init__(self, workbench: Workbench) -> None:
+            """Keep the workbench."""
+            self.workbench = workbench
+
+        def run(self, transport: str) -> None:
+            """Record the run.
+
+            Parameters
+            ----------
+            transport : str
+                Transport.
+            """
+            runs.append((self.workbench.packs_dir, transport))
+
+    monkeypatch.setattr(server, "build_server", FakeServer)
+    monkeypatch.delenv("NGW_LINK_STORE", raising=False)
+    assert main(["mcp", "--packs", str(PROJECTS)]) == 0
+    assert main(["mcp", "--transport", "streamable-http"]) == 0
+    assert runs == [(PROJECTS, "stdio"), (Path("projects"), "streamable-http")]
+    monkeypatch.setenv("NGW_LINK_STORE", "not-s3")
+    assert main(["mcp"]) == 1
+    assert "must look like s3://" in capsys.readouterr().err
+    assert cli.PACKS_ENV == "NGW_PACKS_DIR"
