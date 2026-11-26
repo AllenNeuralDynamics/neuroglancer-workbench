@@ -15,8 +15,8 @@ consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, 
 the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
-> checked in the browser on real HCR data), tier-1 and tier-2 contract tests and the `ngw` CLI work. Viewers and
-> the MCP server are next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
+> checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer and the
+> `ngw` CLI work. The MCP server is next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
 > Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
 ## Project packs
@@ -46,6 +46,32 @@ uv run ngw project list                                  # packs, recipes and th
 uv run ngw recipe render hcr_ctl cell_passport -p mouse=800792 -p cell_id=59012 -p rounds=R1,R2
 uv run ngw recipe render hcr_ctl round_view -p mouse=800792 -p round=R2 --offline --json   # from fixtures
 ```
+
+## Links and the live viewer
+
+- **Short links:** `ngw recipe render … --share` saves the state as JSON in a public-read bucket and returns
+  `<viewer>#!s3://bucket/key.json`, which any Neuroglancer viewer loads.
+  - The store is set with `NGW_LINK_STORE`, e.g. `s3://aind-scratch-data/neuroglancer-workbench/`. It needs the
+    `s3` extra and write credentials (e.g. a Code Ocean capsule role).
+  - Keys are the hash of the state, so the same view always gets the same link.
+  - Without a store, or if saving fails, the link carries the state inline and the command says why.
+- **Live viewer:** `ngw view` serves Neuroglancer's own Python viewer from your machine (`live` extra).
+  - Python and the browser share one state, so browser edits (moving, selecting, drawing review boxes) are visible
+    to code and agents.
+  - It also takes screenshots of what's on screen and supports undo.
+  - On a remote machine, use `--bind 0.0.0.0 --port <p>` and forward the port.
+- **Expanding links:** `ngw link expand <link>` prints a compact summary of any link's state (layers, position,
+  panels); `--json` prints the full state.
+
+```bash
+uv sync --extra live --extra s3
+uv run ngw view hcr_ctl cell_passport -p mouse=800792 -p cell_id=59012 -p rounds=R1,R2 --open
+uv run ngw view --link "https://neuroglancer-demo.appspot.com/#!s3://aind-open-data/<asset>/fused_ng.json"
+NGW_LINK_STORE=s3://aind-scratch-data/neuroglancer-workbench/ uv run ngw recipe render hcr_ctl cell -p mouse=800792 -p cell_id=4 -p round=R2 --share
+```
+
+From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1200, 600))`, `.undo()` and
+`.on_change(callback)` are the same operations the MCP server will expose.
 
 ## Contract tests
 
