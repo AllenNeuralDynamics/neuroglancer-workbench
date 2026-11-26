@@ -1,0 +1,25 @@
+id: cell
+description: Close-up of one cell in one round - mask highlighted, channels labelled by gene.
+status: pending
+requires: [entities.cell]
+params:
+  mouse: {type: str}
+  round: {type: str}
+  cell_id: {type: int, description: Label value in that round's mask.}
+  genes: {type: "list[str]", default: []}
+  context_um: {type: float, default: 40.0, description: Field of view around the cell.}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    genes: "{genes}"
+    preset: hcr.default
+  - block: segmentation
+    asset: mask
+    round: "{round}"
+    select: "{cell_id}"
+    preset: hcr.mask
+  - block: view
+    center: "{entity.cell.centroid}"
+    zoom_um: "{context_um}"
+    preset: hcr.cell_focus

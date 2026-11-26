@@ -1,0 +1,432 @@
+"""Pydantic models for the files that make up a project pack."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+SCHEMA_VERSION = "0.1"
+SLUG_PATTERN = r"^[a-z][a-z0-9_]*$"
+PRESET_ID_PATTERN = r"^[a-z][a-z0-9_.-]*$"
+
+AssetKind = Literal["image", "segmentation", "annotation", "json", "table", "other"]
+ParamType = Literal["str", "int", "float", "bool", "list[str]", "list[int]", "list[float]"]
+
+
+class StrictModel(BaseModel):
+    """Base model that rejects unknown keys, so typos in pack YAML are reported."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DiscoverySpec(StrictModel):
+    """How the engine enumerates a project's datasets.
+
+    Attributes
+    ----------
+    adapter : str
+        Name of the discovery adapter (e.g. ``ophys_mfish_catalog``).
+    key : str
+        Parameter that identifies one dataset record (e.g. ``mouse``).
+    fields : list[str]
+        Record fields that asset templates may reference (e.g. ``rounds``).
+    """
+
+    adapter: str
+    key: str
+    fields: list[str] = []
+
+
+class AssetSpec(StrictModel):
+    """A data location, as a template over discovery fields, variables and other assets.
+
+    Attributes
+    ----------
+    path : str
+        URL template, e.g. ``"{round_root}/image_tile_fusing/fused/channel_{wavelength}.zarr"``.
+    kind : str
+        What the asset holds; recipes use it to pick layer types.
+    format : str or None
+        Storage format hint (``ome_zarr``, ``zarr``, ``json``, ...).
+    voxel_size : dict[str, float] or None
+        Explicit voxel size per axis, for stores without OME metadata.
+    description : str or None
+        Free text for people and agents.
+    """
+
+    path: str
+    kind: AssetKind = "other"
+    format: str | None = None
+    voxel_size: dict[str, float] | None = None
+    description: str | None = None
+
+
+class LabelSpec(StrictModel):
+    """A display label (e.g. a gene name) read from a JSON asset.
+
+    Attributes
+    ----------
+    asset : str
+        Name of a ``kind: json`` asset.
+    json_path : str
+        Dotted path template into the JSON document, e.g. ``"gene_dict.{wavelength}.gene"``.
+    """
+
+    asset: str
+    json_path: str
+
+
+class CoordinatesSpec(StrictModel):
+    """Physical coordinate conventions for the project.
+
+    Attributes
+    ----------
+    units : str
+        Unit for positions and centroids in tables.
+    axes : list[str]
+        Axis order of the image stores.
+    voxel_size : dict[str, float] or None
+        Default voxel size per axis; required when ``voxel_size_from`` is ``explicit``.
+    voxel_size_from : str
+        Where voxel sizes come from by default.
+    """
+
+    units: Literal["nm", "um", "mm"]
+    axes: list[str]
+    voxel_size: dict[str, float] | None = None
+    voxel_size_from: Literal["explicit", "ome_zarr"] = "explicit"
+
+    @model_validator(mode="after")
+    def _explicit_needs_size(self) -> CoordinatesSpec:
+        """Require ``voxel_size`` when sizes are explicit.
+
+        Returns
+        -------
+        CoordinatesSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If ``voxel_size_from`` is ``explicit`` and no ``voxel_size`` is given.
+        """
+        if self.voxel_size_from == "explicit" and not self.voxel_size:
+            raise ValueError("voxel_size is required when voxel_size_from is 'explicit'")
+        return self
+
+
+class _Locatable(StrictModel):
+    """Shared shape for inputs that may not be published yet."""
+
+    path: str | None = None
+    pending: bool = False
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _path_unless_pending(self) -> _Locatable:
+        """Require a path unless the input is marked ``pending``.
+
+        Returns
+        -------
+        _Locatable
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If neither ``path`` nor ``pending: true`` is given.
+        """
+        if not self.path and not self.pending:
+            raise ValueError("give a path, or mark the input 'pending: true' until it is published")
+        return self
+
+
+class TableSpec(_Locatable):
+    """A tabular input (cell features, matches, spots).
+
+    Attributes
+    ----------
+    format : str
+        File format of the table.
+    columns : list[str]
+        Columns the pack relies on; checked against the real table by the data-contract tier.
+    """
+
+    format: Literal["parquet", "csv"]
+    columns: list[str] = []
+
+
+class TransformSpec(_Locatable):
+    """A spatial transform between datasets (e.g. round to reference round).
+
+    Attributes
+    ----------
+    kind : str
+        Transform family; Neuroglancer layer transforms can only express ``affine``.
+    reference : str
+        Name of the reference space (e.g. ``R1``).
+    """
+
+    kind: Literal["affine", "displacement_field", "affine+displacement_field"]
+    reference: str
+
+
+class EntitySpec(StrictModel):
+    """An addressable object recipes can target (a cell, a cross-round match).
+
+    Attributes
+    ----------
+    key : list[str]
+        Columns that identify one entity.
+    table : str or None
+        Table holding the entity rows.
+    label_asset : str or None
+        Segmentation asset whose label values are the entity ids.
+    centroid : list[str] or None
+        Three centroid columns in ``table``, in project units.
+    members_of : str or None
+        For group entities (e.g. matches): the member entity type.
+    member_key : list[str] or None
+        Columns in ``table`` that identify a member.
+    description : str or None
+        Free text for people and agents.
+    """
+
+    key: list[str] = Field(min_length=1)
+    table: str | None = None
+    label_asset: str | None = None
+    centroid: list[str] | None = Field(default=None, min_length=3, max_length=3)
+    members_of: str | None = None
+    member_key: list[str] | None = None
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> EntitySpec:
+        """Check that column-based fields come with a table and members with a key.
+
+        Returns
+        -------
+        EntitySpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If centroid columns have no table, or ``members_of`` has no ``member_key``.
+        """
+        if self.centroid and not self.table:
+            raise ValueError("centroid columns need a 'table'")
+        if self.members_of and not self.member_key:
+            raise ValueError("members_of needs a 'member_key'")
+        return self
+
+
+class ProjectSpec(StrictModel):
+    """The ``project.yaml`` of a pack: the data model recipes rely on.
+
+    Attributes
+    ----------
+    schema_version : str
+        Pack format version.
+    id : str
+        Pack id (lowercase slug).
+    name : str
+        Human-readable name.
+    description : str
+        What the project and its data are.
+    owners : list[str]
+        GitHub handles of the scientists who maintain the pack.
+    variables : list[str]
+        Names templates may use besides discovery fields (e.g. ``round``, ``wavelength``).
+    discovery : DiscoverySpec
+        How datasets are enumerated.
+    assets : dict[str, AssetSpec]
+        Data locations; a bare string is shorthand for ``{path: ...}``.
+    labels : dict[str, LabelSpec]
+        Display labels read from JSON assets.
+    coordinates : CoordinatesSpec
+        Physical coordinate conventions.
+    entities : dict[str, EntitySpec]
+        Addressable objects (cells, matches).
+    tables : dict[str, TableSpec]
+        Tabular inputs.
+    transforms : dict[str, TransformSpec]
+        Spatial transforms.
+    """
+
+    schema_version: Literal["0.1"]
+    id: str = Field(pattern=SLUG_PATTERN)
+    name: str
+    description: str
+    owners: list[str] = []
+    variables: list[str] = []
+    discovery: DiscoverySpec
+    assets: dict[str, AssetSpec] = {}
+    labels: dict[str, LabelSpec] = {}
+    coordinates: CoordinatesSpec
+    entities: dict[str, EntitySpec] = {}
+    tables: dict[str, TableSpec] = {}
+    transforms: dict[str, TransformSpec] = {}
+
+    @field_validator("assets", mode="before")
+    @classmethod
+    def _expand_shorthand(cls, value: Any) -> Any:  # noqa: ANN401
+        """Allow ``name: "template"`` as shorthand for ``name: {path: "template"}``.
+
+        Parameters
+        ----------
+        value : Any
+            Raw ``assets`` mapping from YAML.
+
+        Returns
+        -------
+        Any
+            The mapping with string values expanded.
+        """
+        if isinstance(value, dict):
+            return {k: {"path": v} if isinstance(v, str) else v for k, v in value.items()}
+        return value
+
+
+class PresetSpec(StrictModel):
+    """A display preset: reusable layer or view settings.
+
+    Attributes
+    ----------
+    id : str
+        Preset id; must match the file name.
+    kind : str
+        What the preset styles.
+    extends : str or None
+        Parent preset: a local id, or ``base.<id>`` for presets shipped with the engine.
+    description : str or None
+        Free text for people and agents.
+    settings : dict[str, Any]
+        Settings, deep-merged over the parent's.
+    """
+
+    id: str = Field(pattern=PRESET_ID_PATTERN)
+    kind: Literal["image", "segmentation", "annotation", "view"]
+    extends: str | None = None
+    description: str | None = None
+    settings: dict[str, Any] = {}
+
+
+class ParamSpec(StrictModel):
+    """A typed recipe parameter; recipes' params become the agent-facing tool schema.
+
+    Attributes
+    ----------
+    type : str
+        Parameter type.
+    description : str or None
+        Shown to agents and people.
+    default : Any
+        Default value; a parameter without one is required.
+    choices : list[Any] or None
+        Allowed values.
+    """
+
+    type: ParamType
+    description: str | None = None
+    default: Any = None
+    choices: list[Any] | None = None
+
+    @property
+    def required(self) -> bool:
+        """Whether the parameter must be given.
+
+        Returns
+        -------
+        bool
+            True when the YAML gave no ``default``.
+        """
+        return "default" not in self.model_fields_set
+
+
+class RecipeSpec(StrictModel):
+    """A declarative view recipe.
+
+    Attributes
+    ----------
+    id : str
+        Recipe id; must match the file name.
+    description : str
+        What view the recipe builds; shown to agents.
+    status : str
+        ``ready``, ``draft``, or ``pending`` (waiting on an unpublished input).
+    requires : list[str]
+        Inputs the recipe needs, as ``tables.<name>``, ``transforms.<name>`` or ``entities.<name>``.
+    params : dict[str, ParamSpec]
+        Typed parameters.
+    build : list[dict[str, Any]]
+        Building-block steps, each ``{block: <name>, ...arguments}``.
+    """
+
+    id: str = Field(pattern=SLUG_PATTERN)
+    description: str
+    status: Literal["ready", "draft", "pending"] = "ready"
+    requires: list[str] = []
+    params: dict[str, ParamSpec] = {}
+    build: list[dict[str, Any]] = Field(min_length=1)
+
+
+class ReviewFieldSpec(StrictModel):
+    """One labelled field on a review annotation.
+
+    Attributes
+    ----------
+    type : str
+        Field type.
+    values : list[str] or None
+        Allowed values; required for ``enum``.
+    required : bool
+        Whether every annotation must set the field.
+    description : str or None
+        Shown to reviewers and agents.
+    """
+
+    type: Literal["enum", "str", "int", "float", "bool"]
+    values: list[str] | None = None
+    required: bool = False
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _enum_values(self) -> ReviewFieldSpec:
+        """Require ``values`` for enum fields.
+
+        Returns
+        -------
+        ReviewFieldSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If an enum field lists no values.
+        """
+        if self.type == "enum" and not self.values:
+            raise ValueError("enum fields need 'values'")
+        return self
+
+
+class ReviewSchemaSpec(StrictModel):
+    """A region-review schema: which shapes reviewers draw and which labels they set.
+
+    Attributes
+    ----------
+    id : str
+        Schema id; must match the file name.
+    description : str
+        What the review is for.
+    geometry : list[str]
+        Allowed annotation shapes.
+    fields : dict[str, ReviewFieldSpec]
+        Labelled fields.
+    """
+
+    id: str = Field(pattern=SLUG_PATTERN)
+    description: str
+    geometry: list[Literal["point", "box", "ellipsoid", "line"]] = Field(min_length=1)
+    fields: dict[str, ReviewFieldSpec] = Field(min_length=1)

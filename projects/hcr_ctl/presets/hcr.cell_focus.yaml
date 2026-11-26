@@ -1,0 +1,7 @@
+id: hcr.cell_focus
+kind: view
+extends: base.view
+description: Close-up on one cell - four panels, 40 um field of view.
+settings:
+  layout: 4panel
+  zoom_um: 40

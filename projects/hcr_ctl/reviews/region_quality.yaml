@@ -1,0 +1,22 @@
+id: region_quality
+description: >
+  Mark regions of a round by registration and expression quality, so they can be exported for
+  downstream filtering (cells in bad regions) and follow-up on the raw data.
+geometry: [box, ellipsoid, point]
+fields:
+  alignment:
+    type: enum
+    values: [good, marginal, bad]
+    description: Registration or stitching quality in the region.
+  expression:
+    type: enum
+    values: [strong, weak, absent, artefact]
+    description: Signal quality for the gene below (or all genes if blank).
+  gene:
+    type: str
+    description: Gene the expression label refers to; blank means all channels.
+  confidence:
+    type: enum
+    values: [low, medium, high]
+  note:
+    type: str

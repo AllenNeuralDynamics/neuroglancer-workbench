@@ -1,0 +1,91 @@
+schema_version: "0.1"
+id: hcr_ctl
+name: Cell Types & Learning - multi-round HCR
+description: >
+  Multi-round HCR of the same cortical tissue. Each round images different genes in a
+  separate session and is processed into its own fused volume, cell segmentation and cell
+  ids. Rounds are linked by a cross-round match table (match_id -> per-round cell_id and
+  centroid) and, for overlays, by per-round transforms into the reference round.
+owners: ["@mattjdavis"]
+variables: [round, wavelength]
+
+discovery:
+  adapter: ophys_mfish_catalog   # AllenNeuralDynamics/ophys-mfish-dataset-catalog, mice/<mouse>.json
+  key: mouse
+  fields: [rounds, derived_assets]
+
+assets:
+  round_root: "s3://aind-open-data/{rounds[round]}"
+  processing_manifest:
+    path: "{round_root}/processing_manifest.json"
+    kind: json
+    description: Per-round manifest; gene_dict maps wavelength -> gene.
+  pipeline_view:
+    path: "{round_root}/fused_ng.json"
+    kind: json
+    description: Neuroglancer state written by the processing pipeline; the seed for hcr.pipeline.
+  fused_channel:
+    path: "{round_root}/image_tile_fusing/fused/channel_{wavelength}.zarr"
+    kind: image
+    format: ome_zarr
+    description: Fused intensity volume per wavelength; OME-Zarr, axes t,c,z,y,x, pyramid levels 0-6.
+  mask:
+    path: "{round_root}/cell_body_segmentation/segmentation_mask.zarr/0"
+    kind: segmentation
+    format: zarr
+    voxel_size: {x: 0.24505557964997545, y: 0.24505557964997545, z: 1.0}
+    description: >
+      Cell labels on the fused grid; label value = cell_id. Bare zarr v2 array (uint32,
+      chunks 128^3, '.' separator), single scale, no OME metadata, so voxel size is explicit.
+  mask_orig_res:
+    path: "{round_root}/cell_body_segmentation/segmentation_mask_orig_res.zarr"
+    kind: segmentation
+    format: ome_zarr
+    description: Cell labels on the native segmentation grid (~0.98 um XY, 1 um Z); OME 0.4, single scale.
+
+labels:
+  gene:
+    asset: processing_manifest
+    json_path: "gene_dict.{wavelength}.gene"
+
+coordinates:
+  units: um
+  axes: [t, c, z, y, x]
+  voxel_size_from: ome_zarr
+
+entities:
+  cell:
+    key: [round, cell_id]
+    table: cell_centroids
+    label_asset: mask
+    centroid: [x_um, y_um, z_um]
+    description: A segmented cell in one round. cell_id is only unique within its round.
+  match:
+    key: [match_id]
+    table: round_matches
+    members_of: cell
+    member_key: [round, cell_id]
+    centroid: [x_um, y_um, z_um]
+    description: The same physical cell across rounds.
+
+tables:
+  cell_centroids:
+    pending: true
+    format: parquet
+    columns: [round, cell_id, x_um, y_um, z_um]
+    description: Per-round cell centroids in that round's physical space. Location to be published.
+  round_matches:
+    pending: true
+    format: parquet
+    columns: [match_id, round, cell_id, x_um, y_um, z_um, score]
+    description: Cross-round matches in long format, one row per (match, round). Location to be published.
+
+transforms:
+  round_to_reference:
+    pending: true
+    kind: affine
+    reference: R1
+    description: >
+      Per-round transform into R1 space. Neuroglancer layer transforms are affine only; if the
+      published transforms are deformable, change kind and the overlay recipe must use
+      resampled volumes instead.

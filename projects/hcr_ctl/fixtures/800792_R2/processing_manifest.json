@@ -1,0 +1,89 @@
+{
+  "pipeline_processing": {
+    "stitching_channels": [
+      "488",
+      "514",
+      "561",
+      "594",
+      "638"
+    ],
+    "stitching": {
+      "channel": "405"
+    },
+    "radial_correction": {
+      "channels": [
+        405,
+        488,
+        514,
+        561,
+        594,
+        638
+      ],
+      "workers": 8
+    }
+  },
+  "segmentation_channels": {
+    "background": null,
+    "nuclear": null
+  },
+  "spot_channels": [
+    "488",
+    "514",
+    "561",
+    "594",
+    "638"
+  ],
+  "round": 2,
+  "stitching_channels": [
+    "488",
+    "514",
+    "561",
+    "594",
+    "638"
+  ],
+  "gene_dict": {
+    "405": {
+      "gene": "Rn28s",
+      "barcode": "",
+      "fluorophore": "",
+      "wavelength": "405",
+      "round": 2
+    },
+    "488": {
+      "gene": "Ndnf",
+      "barcode": "B4",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "514": {
+      "gene": "Hpse",
+      "barcode": "B1",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "561": {
+      "gene": "Pthlh",
+      "barcode": "B2",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "594": {
+      "gene": "Chat",
+      "barcode": "B3",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "638": {
+      "gene": "Tac",
+      "barcode": "",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    }
+  },
+  "s3_location": "s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/"
+}

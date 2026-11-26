@@ -1,0 +1,19 @@
+id: hcr.default
+kind: image
+extends: base.image
+description: Lab standard - AIND channel palette, per-channel auto-contrast, 405 hidden.
+settings:
+  color_by_wavelength:
+    "405": "#ffffff"
+    "488": "#2E8B57"
+    "514": "#D95F5F"
+    "561": "#3F78BF"
+    "594": "#33B5C5"
+    "638": "#8A63B8"
+  contrast:
+    method: percentile        # replaces the base 'fixed' window
+    low: 1
+    high: 99.5
+    from_level: coarsest      # computed once per channel, cached
+  label: "{round} {gene} ({wavelength})"
+  hidden_wavelengths: ["405"]

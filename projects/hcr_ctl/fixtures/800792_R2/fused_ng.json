@@ -1,0 +1,587 @@
+{
+    "ng_link": "https://neuroglancer-demo.appspot.com/#!s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/fused_ng.json",
+    "dimensions": {
+        "x": [
+            2.4505557964997545e-07,
+            "m"
+        ],
+        "y": [
+            2.4505557964997545e-07,
+            "m"
+        ],
+        "z": [
+            1e-06,
+            "m"
+        ],
+        "c'": [
+            1,
+            ""
+        ],
+        "t": [
+            0.001,
+            "s"
+        ]
+    },
+    "layers": [
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_405.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_405:Rn28s",
+            "blend": "additive"
+        },
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_488.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#00ff00\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_488:Ndnf",
+            "blend": "additive"
+        },
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#ff0000\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_514:Hpse",
+            "blend": "additive"
+        },
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_561.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#0000ff\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_561:Pthlh",
+            "blend": "additive"
+        },
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_594.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#00ffff\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_594:Chat",
+            "blend": "additive"
+        },
+        {
+            "type": "image",
+            "source": [
+                {
+                    "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_638.zarr",
+                    "transform": {
+                        "matrix": [
+                            [
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0,
+                                0.0
+                            ],
+                            [
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                0.0
+                            ]
+                        ],
+                        "outputDimensions": {
+                            "t": [
+                                0.001,
+                                "s"
+                            ],
+                            "c'": [
+                                1,
+                                ""
+                            ],
+                            "z": [
+                                1e-06,
+                                "m"
+                            ],
+                            "y": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ],
+                            "x": [
+                                2.4505557964997545e-07,
+                                "m"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "localDimensions": {
+                "c'": [
+                    1,
+                    ""
+                ]
+            },
+            "shaderControls": {
+                "normalized": {
+                    "range": [
+                        90,
+                        1200
+                    ]
+                }
+            },
+            "shader": "#uicontrol vec3 color color(default=\"#ff00ff\")\n#uicontrol invlerp normalized\nvoid main() {\nemitRGB(color * normalized());\n}",
+            "visible": true,
+            "opacity": 1.0,
+            "name": "CH_638:Tac",
+            "blend": "additive"
+        }
+    ],
+    "showAxisLines": false,
+    "showScaleBar": false
+}

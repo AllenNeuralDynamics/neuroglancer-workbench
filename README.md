@@ -9,7 +9,50 @@
 ![support](https://img.shields.io/badge/support-supported-brightgreen) 
 
 
-AIND-aware Neuroglancer toolkit: project packs of view recipes, driven by MCP agents, notebooks and a light in-app agent
+AIND-aware Neuroglancer toolkit. Each project describes its data once, in a tested **project pack**. The pack's
+**view recipes** then turn a one-line request ("cell 74330 in R3", "this cell across all rounds") into a correct,
+consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, later, a light in-app agent all drive
+the same recipes.
+
+> **Status:** phase 1, under construction. The pack format, tier-1 contract tests and the `ngw project` CLI work. The
+> recipe engine, viewers and MCP server are next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
+> Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
+
+## Project packs
+
+A pack is everything project-specific, and nothing else:
+
+```
+projects/<id>/
+  project.yaml   # data model: discovery, asset templates, coordinates, entities, tables, transforms
+  CONTEXT.md     # checked dataset facts and gotchas, for people and agents
+  presets/       # display presets, extending engine presets (base.image, base.segmentation, ...)
+  recipes/       # declarative view recipes with typed parameters
+  reviews/       # region-review annotation schemas
+  fixtures/      # small metadata copies for offline tests
+  evals/         # agent eval cases for this project
+```
+
+The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning.
+To write a pack for another project, see [docs/authoring-packs.md](docs/authoring-packs.md).
+
+```bash
+uv run ngw project init my_project --name "My project"   # skeleton that already validates
+uv run ngw project validate                              # contract tier 1 for every pack
+uv run ngw project list                                  # packs, recipes and their status
+```
+
+## Contract tests
+
+Installing this package registers a pytest plugin that turns every `project.yaml` under a collected path into
+contract tests, so `pytest projects/` tests every pack.
+
+| Tier | Status | Checks |
+|---|---|---|
+| 1 · schema | ✅ | Files validate; templates, presets, assets, tables, entities, blocks and parameters cross-reference correctly |
+| 2 · render | planned | Recipes render from fixtures into valid Neuroglancer state, with golden snapshots |
+| 3 · data contract | planned | Assets exist and match fixtures; tables have declared columns (`-m network`) |
+| 4 · agent evals | planned | The pack's `evals/` cases through the eval harness |
 
 ## Installation
 

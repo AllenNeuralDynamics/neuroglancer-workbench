@@ -1,0 +1,17 @@
+id: review_round
+description: Start a region-quality review of one round - channels plus an empty, labelled review layer.
+params:
+  mouse: {type: str}
+  round: {type: str}
+  genes: {type: "list[str]", default: []}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    genes: "{genes}"
+    preset: hcr.default
+  - block: review_layer
+    schema: region_quality
+    name: "{round} review"
+  - block: view
+    preset: base.view

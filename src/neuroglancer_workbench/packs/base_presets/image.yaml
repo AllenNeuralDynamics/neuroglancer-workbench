@@ -1,0 +1,12 @@
+id: image
+kind: image
+description: Single-channel intensity image tinted by one colour, with a linear contrast window.
+settings:
+  shader: color_invlerp        # emitRGB(color * normalized())
+  color: "#ffffff"
+  contrast:
+    method: fixed
+    range: [0, 1000]
+  blend: additive
+  opacity: 1.0
+  visible: true
