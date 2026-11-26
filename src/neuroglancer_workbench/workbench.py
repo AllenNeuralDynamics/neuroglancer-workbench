@@ -25,6 +25,8 @@ from neuroglancer_workbench.engine.discovery import discover
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
 from neuroglancer_workbench.packs import Pack, PackValidationError, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
+from neuroglancer_workbench.review.session import default_review_dir
+from neuroglancer_workbench.review.tools import ReviewTools
 from neuroglancer_workbench.viewers import (
     LinkError,
     LinkStore,
@@ -54,7 +56,7 @@ def default_packs_dir() -> Path:
     return Path(os.environ.get(PACKS_ENV) or "projects")
 
 
-class Workbench:
+class Workbench(ReviewTools):
     """One user's session.
 
     Parameters
@@ -69,6 +71,9 @@ class Workbench:
         Makes the live viewer (for tests); defaults to :class:`LiveViewer`.
     viewer_url : str or None
         Neuroglancer viewer used in links.
+    review_dir : Path or None
+        Where reviews are saved; defaults to ``NGW_REVIEW_DIR`` or
+        ``~/.neuroglancer-workbench/reviews``.
     """
 
     def __init__(
@@ -78,15 +83,19 @@ class Workbench:
         link_store: LinkStore | None = None,
         viewer_factory: Callable[[], Any] | None = None,
         viewer_url: str | None = None,
+        review_dir: Path | None = None,
     ) -> None:
         """Set up the session; packs load on first use."""
         self.packs_dir = Path(packs_dir or default_packs_dir())
         self.source = source or HttpSource(default_cache_dir())
         self.link_store = link_store if link_store is not None else store_from_env()
         self.viewer_url = viewer_url
+        self.review_dir = Path(review_dir or default_review_dir())
         self._viewer_factory = viewer_factory or LiveViewer
         self._viewer: Any = None
         self._view: View | None = None
+        self._review = None
+        self._hooked = None
         self._lock = threading.RLock()
         # True when the live viewer shows the current view; False after a render or link
         # loaded with show=False, which then is the current view instead.
@@ -306,7 +315,27 @@ class Workbench:
         Returns
         -------
         dict
-            View summary, warnings, provenance and where to see it.
+            View summary, warnings, provenance and where to see it; raises
+            ``WorkbenchError`` if the recipe can't be rendered.
+        """
+        return self._present(self._render(project, recipe, params), show)
+
+    def _render(self, project: str, recipe: str, params: dict[str, Any]) -> View:
+        """Render a recipe without showing it.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+        recipe : str
+            Recipe id.
+        params : dict
+            Recipe parameters.
+
+        Returns
+        -------
+        View
+            The rendered view.
 
         Raises
         ------
@@ -315,9 +344,25 @@ class Workbench:
         """
         pack = self.pack(project)
         try:
-            view = render_recipe(pack, recipe, params, self.source, self.viewer_url)
+            return render_recipe(pack, recipe, params, self.source, self.viewer_url)
         except EngineError as err:
             raise WorkbenchError(str(err)) from err
+
+    def _present(self, view: View, show: bool) -> dict[str, Any]:
+        """Make a rendered view current and (optionally) show it.
+
+        Parameters
+        ----------
+        view : View
+            Rendered view.
+        show : bool
+            Show it in the live viewer.
+
+        Returns
+        -------
+        dict
+            Summary, warnings, provenance and where to see it.
+        """
         with self._lock:
             self._view = view
             out = {"summary": summarize(view.state), "warnings": list(view.warnings)}

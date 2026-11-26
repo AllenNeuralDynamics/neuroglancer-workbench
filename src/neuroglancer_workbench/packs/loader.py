@@ -223,6 +223,14 @@ def load_pack(root: Path) -> Pack:
     issues += _check_project(project)
     for recipe in recipes.values():
         issues += _check_recipe(recipe, pack)
+    for review in reviews.values():
+        for i, grid in enumerate(review.grids):
+            asset = project.assets.get(grid.asset)
+            if asset is None or asset.kind not in ("image", "segmentation"):
+                issues.append(
+                    f"reviews/{review.id}.yaml: grids[{i}]: '{grid.asset}' is not an image "
+                    "or segmentation asset"
+                )
     if issues:
         raise PackValidationError(root, issues)
     return pack

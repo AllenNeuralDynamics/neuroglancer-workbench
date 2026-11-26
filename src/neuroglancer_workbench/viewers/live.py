@@ -7,6 +7,7 @@ browser at once. Needs the ``live`` extra (``pip install 'neuroglancer-workbench
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 import time
@@ -17,6 +18,9 @@ from .summary import summarize
 
 DEFAULT_BIND = "127.0.0.1"
 SCREENSHOT_TRIES = 5
+EDIT_TRIES = 5
+NUDGE_DELAY_S = 0.15
+NUDGE_KEY = "ngw-nudge"
 log = logging.getLogger(__name__)
 
 
@@ -85,14 +89,45 @@ class LiveViewer:
 
     @property
     def state(self) -> dict[str, Any]:
-        """The current state, including edits made in the browser.
+        """A copy of the current state, including edits made in the browser.
 
         Returns
         -------
         dict[str, Any]
-            Neuroglancer state JSON.
+            Neuroglancer state JSON (safe to modify).
         """
-        return self._viewer.state.to_json()
+        return copy.deepcopy(self._viewer.state.to_json())
+
+    def _push(self, state: dict[str, Any], generation: str | None = None) -> None:
+        """Send a state to the browser.
+
+        Parameters
+        ----------
+        state : dict
+            Neuroglancer state JSON.
+        generation : str or None
+            Only replace the state if it is still at this generation.
+        """
+        self._viewer.shared_state.set_state(
+            self._ng.ViewerState(json_data=state), existing_generation=generation
+        )
+        self._nudge_later()
+
+    def _nudge_later(self) -> None:
+        """Send a harmless follow-up event shortly after a push.
+
+        Some embedded browsers (e.g. VS Code's) hold back the most recent server-sent event
+        until another arrives, which would leave the page one update behind. A tiny config
+        change, sent separately, releases it.
+        """
+        timer = threading.Timer(NUDGE_DELAY_S, self._nudge)
+        timer.daemon = True
+        timer.start()
+
+    def _nudge(self) -> None:
+        """Bump an unused config counter (the browser ignores unknown source generations)."""
+        with self._viewer.config_state.txn() as s:
+            s.source_generations[NUDGE_KEY] = s.source_generations.get(NUDGE_KEY, 0) + 1
 
     def show(self, state: dict[str, Any]) -> None:
         """Replace the view, keeping the previous one for :meth:`undo`.
@@ -105,7 +140,7 @@ class LiveViewer:
         current = self.state
         if current.get("layers"):
             self.history.append(current)
-        self._viewer.set_state(self._ng.ViewerState(json_data=state))
+        self._push(state)
 
     def undo(self) -> bool:
         """Go back to the previous view.
@@ -117,7 +152,7 @@ class LiveViewer:
         """
         if not self.history:
             return False
-        self._viewer.set_state(self._ng.ViewerState(json_data=self.history.pop()))
+        self._push(self.history.pop())
         return True
 
     def summary(self) -> dict[str, Any]:
@@ -129,6 +164,75 @@ class LiveViewer:
             See :func:`neuroglancer_workbench.viewers.summary.summarize`.
         """
         return summarize(self.state)
+
+    def edit(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+        """Change the current state (not recorded for :meth:`undo`).
+
+        The change is applied to a copy and committed only if the browser hasn't changed the
+        state meanwhile; otherwise it is retried on the newer state.
+
+        Parameters
+        ----------
+        change : Callable[[dict], dict]
+            Receives the current state JSON and returns the new one.
+
+        Returns
+        -------
+        dict[str, Any]
+            The new state.
+
+        Raises
+        ------
+        ViewerError
+            If the browser keeps changing the state.
+        """
+        shared = self._viewer.shared_state
+        for _ in range(EDIT_TRIES):
+            raw, generation = shared.raw_state_and_generation
+            state = change(copy.deepcopy(raw))
+            try:
+                self._push(state, generation)
+            except self._ng.trackable_state.ConcurrentModificationError:
+                continue
+            return state
+        raise ViewerError("the view kept changing; try again")
+
+    def bind_key(self, key: str, action: str, handler: Callable[[dict[str, Any]], None]) -> None:
+        """Run ``handler(action_json)`` when ``key`` is pressed in the viewer.
+
+        The JSON has ``viewerState``, ``mousePosition`` and ``selectedValues`` (for annotation
+        layers, the hovered ``annotationId``).
+
+        Parameters
+        ----------
+        key : str
+            Neuroglancer key name, e.g. ``alt+digit1``.
+        action : str
+            Action name (one handler per name is kept).
+        handler : Callable[[dict], None]
+            Runs on the server thread.
+        """
+        for old in list(self._viewer.actions._action_handlers.get(action, ())):
+            self._viewer.actions.remove(action, old)
+        self._viewer.actions.add(action, lambda s: handler(s.to_json()))
+        with self._viewer.config_state.txn() as s:
+            s.input_event_bindings.viewer[key] = action
+
+    def set_status(self, key: str, text: str | None) -> None:
+        """Show (or clear, with None) a status message at the bottom of the viewer.
+
+        Parameters
+        ----------
+        key : str
+            Message slot.
+        text : str or None
+            Message.
+        """
+        with self._viewer.config_state.txn() as s:
+            if text is None:
+                s.status_messages.pop(key, None)
+            else:
+                s.status_messages[key] = text
 
     def on_change(self, callback: Callable[[dict[str, Any]], None]) -> None:
         """Call ``callback(state)`` after the state changes, including browser edits.

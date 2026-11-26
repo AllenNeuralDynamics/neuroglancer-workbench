@@ -25,6 +25,7 @@ TOOLS = {
     "line": "annotateLine",
 }
 PROPERTY_TYPES = {"int": "int32", "float": "float32"}
+UNSET = "unset"
 
 
 @dataclass
@@ -63,12 +64,15 @@ class Builder:
         Camera and chrome settings for a single-panel view.
     layout : dict[str, Any] or None
         Panel arrangement (``type``, ``max_cols``).
+    reviews : list[dict]
+        Review layers: ``layer`` name, ``schema`` id and the ``variables`` it was made with.
     """
 
     layers: list[dict[str, Any]] = field(default_factory=list)
     panels: list[Panel] = field(default_factory=list)
     view: dict[str, Any] = field(default_factory=dict)
     layout: dict[str, Any] | None = None
+    reviews: list[dict[str, Any]] = field(default_factory=list)
 
     def add(self, layer: dict[str, Any], panel: Panel | None) -> None:
         """Add a layer, keeping names unique, and attach it to a panel.
@@ -487,25 +491,17 @@ def review_layer(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
     schema = ctx.pack.reviews[ctx.render(args["schema"])]
     properties = []
     for name, spec in schema.fields.items():
-        if spec.type == "enum":
-            values = list(range(len(spec.values)))
+        # Neuroglancer gives new annotations property value 0, so 0 must mean "not labelled".
+        if spec.type in ("enum", "bool"):
+            labels = [UNSET, *(spec.values if spec.type == "enum" else ["no", "yes"])]
             properties.append({
                 "id": name,
                 "type": "uint8",
-                "enum_values": values,
-                "enum_labels": spec.values,
-            })
-        elif spec.type == "bool":
-            properties.append({
-                "id": name,
-                "type": "uint8",
-                "enum_values": [0, 1],
-                "enum_labels": ["no", "yes"],
+                "enum_values": list(range(len(labels))),
+                "enum_labels": labels,
             })
         elif spec.type in PROPERTY_TYPES:
             properties.append({"id": name, "type": PROPERTY_TYPES[spec.type]})
-        else:
-            ctx.warn(f"review field '{name}' is text: record it in each annotation's description")
     layer = {
         "type": "annotation",
         "name": str(ctx.render(args.get("name") or f"{schema.id} review")),
@@ -519,6 +515,11 @@ def review_layer(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
         "annotations": [],
     }
     b.add(layer, panel)
+    b.reviews.append({
+        "layer": layer["name"],
+        "schema": schema.id,
+        "variables": dict(ctx.variables),
+    })
 
 
 def annotations_from_table(

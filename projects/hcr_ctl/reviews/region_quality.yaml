@@ -20,3 +20,7 @@ fields:
     values: [low, medium, high]
   note:
     type: str
+grids:                       # voxel slices in exports: level 0 and the level-2 overview grid
+  - {asset: fused_channel, level: 0}
+  - {asset: fused_channel, level: 2}
+hotkeys: alignment            # Alt+1 good, Alt+2 marginal, Alt+3 bad

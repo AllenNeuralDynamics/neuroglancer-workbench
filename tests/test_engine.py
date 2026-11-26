@@ -483,7 +483,7 @@ def test_overview_renders_single_view(pack: Pack, source: MemorySource) -> None:
         False,
     )
     assert "recipe 'overview' has status 'draft'" in view.warnings
-    assert any("'note' is text" in w for w in view.warnings)
+    assert not any("is text" in w for w in view.warnings)
 
 
 def test_render_errors(pack: Pack, source: MemorySource) -> None:
@@ -925,3 +925,28 @@ def test_discovery_adapters() -> None:
     default = DiscoverySpec(adapter="ophys_mfish_catalog", key="mouse")
     url = discovery.CATALOG_URL.format(key="7")
     assert discovery.discover(MemorySource({url: b"{}"}), default, "7") == {}
+
+
+def test_entity_points(ctx: RenderContext) -> None:
+    """Centroids stream from the table, keep the first row per entity, and convert units."""
+    keys, points = ctx.entity_points("cell")
+    assert keys == ["1", "2"]
+    assert points[0].tolist() == [3.25, 2.25, 5.0]
+    project = ctx.project
+    tables = {
+        **project.tables,
+        "cells": project.tables["cells"].model_copy(update={"coordinates": None}),
+    }
+    ctx.project = project.model_copy(update={"tables": tables})
+    assert ctx.entity_points("cell")[1][0].tolist() == [6.0, 4.0, 2.0]
+    cell = project.entities["cell"]
+    for update, message in [
+        ({"centroid": None}, "has no centroid table"),
+        ({"table": "later"}, "can't be streamed"),
+        ({"table": "feats"}, "can't be streamed"),
+        ({"centroid": ["q", "y", "x"]}, "'q' is not in list"),
+    ]:
+        entities = {"cell": cell.model_copy(update=update)}
+        ctx.project = project.model_copy(update={"entities": entities, "tables": tables})
+        with pytest.raises(EngineError, match=message):
+            ctx.entity_points("cell")

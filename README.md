@@ -15,9 +15,10 @@ consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, 
 the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
-> checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer, the MCP
-> server and the `ngw` CLI work. The eval harness is next. Design: [docs/proposal.md](docs/proposal.md).
-> Tracking: #3. Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
+> checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer, region
+> review, the MCP server and the `ngw` CLI work. The eval harness is next. Design:
+> [docs/proposal.md](docs/proposal.md). Tracking: #3. Successor to
+> [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
 ## Project packs
 
@@ -89,12 +90,37 @@ From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1
 | `screenshot` | Returns the live view as an image (the viewer must be open in a browser) |
 | `share_link` | A link to the current view: short with `NGW_LINK_STORE`, otherwise inline |
 | `open_viewer`, `undo` | Start the live viewer; go back one view |
+| `start_review` | Opens a view with a review layer (e.g. one round); resumes regions saved earlier for the same review |
+| `mark_region`, `label_regions` | "Mark this view as bad alignment"; "label the last five boxes weak Vip" |
+| `review_summary`, `export_review` | Counts by label; CSV with µm bounds and voxel slices per grid |
+| `cells_in_regions` | Cells whose centroids fall in the (filtered) regions, with a CSV of every match |
 
 - **Small responses:** tools return summaries and links, never whole states.
 - **Errors:** expected failures come back as readable tool errors, e.g. an unknown project lists the known ones.
 - **Pack location:** `--packs` or `NGW_PACKS_DIR` (default `./projects`).
 - **Shared core:** the tools are thin wrappers over `neuroglancer_workbench.workbench.Workbench`, which notebooks
   can also use directly.
+
+## Region review
+
+Region review lets you sweep a volume and record judgements as data. For example: "alignment is bad here", or
+"Vip expression looks weak in this box".
+
+- **Starting:** ask an agent to start a review, or call `Workbench().start_review("hcr_ctl", {"mouse": "800792",
+  "round": "R2"})`. The view opens with a review layer selected.
+- **Drawing:** in the viewer, Ctrl+click twice to draw a box.
+- **Labelling:** hover over a box and press **Alt+1…9** to set the schema's main field (Alt+0 clears it). For
+  `hcr_ctl`, Alt+1/2/3 mean good/marginal/bad alignment.
+  - Other fields can be set by the agent (`label_regions`).
+  - Text fields can also be typed in the annotation's description as `gene: Vip`; other text goes to `note`.
+- **Progress:** the status line shows how many regions are labelled.
+- **Saving:** every change is saved to `~/.neuroglancer-workbench/reviews/<project>/<review>.review.json`
+  (`NGW_REVIEW_DIR` to change it). Starting the same review again resumes it.
+- **Export:** `export_review` writes one row per region. Each row has the labels, µm bounds, and zarr `start`/`stop`
+  slices on each grid the schema lists (for `hcr_ctl`, fused level 0 and level 2), plus a JSON file with the
+  review's parameters and a link to the view.
+- **Cells in regions:** `cells_in_regions({"alignment": "bad"})` lists the cells whose centroids fall inside, e.g.
+  to drop them before cell typing.
 
 ## Contract tests
 

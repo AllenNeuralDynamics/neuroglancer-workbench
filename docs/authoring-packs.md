@@ -89,9 +89,17 @@ Then open a PR and ask a project scientist to review it.
 
 ### `reviews/<id>.yaml`
 
-`{id, description, geometry, fields}`:
-- `geometry` lists the allowed shapes: `point`, `box`, `ellipsoid`, `line`.
+`{id, description, geometry, fields, grids, hotkeys}`:
+- `geometry` lists the allowed shapes: `point`, `box`, `ellipsoid`, `line`. The first is the drawing tool.
 - Each field is `{type, values, required, description}`; `enum` fields need `values`.
+  - `enum` and `bool` become annotation properties, where value 0 means "unset".
+  - `int` and `float` become numeric properties; Neuroglancer has no unset value for these, so they read as 0.
+  - `str` fields live in the annotation description as `field: value` lines. Free text goes to a field named
+    `note`.
+- `grids` (optional): `[{asset, level}]` image grids. Exports give zarr voxel `start`/`stop` on each.
+- `hotkeys` (optional): the enum field that Alt+1…9 set in the live viewer. It defaults to the first enum
+  field.
+- A recipe adds a review with the `review_layer` block; `start_review` uses the pack's first such recipe.
 
 ### `fixtures/`
 

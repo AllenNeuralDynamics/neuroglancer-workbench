@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .review import ReviewError
 from .workbench import Workbench, WorkbenchError
 
 INSTRUCTIONS = """\
@@ -20,6 +21,8 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
 3. run_recipe to build a view. It opens in the live viewer; give the user viewer_url.
 4. get_view to see what the user is looking at now (they may have moved or edited it);
    screenshot to see it; share_link for a link they can send to others.
+5. For quality reviews: start_review, then the user draws regions (or mark_region for
+   "mark this view"); label_regions, review_summary, export_review, cells_in_regions.
 
 Report the warnings tools return. Don't paste Neuroglancer state JSON to the user;
 use links. Prefer recipes over building views by hand.
@@ -86,7 +89,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         """
         try:
             return method(*args)
-        except WorkbenchError as err:
+        except (WorkbenchError, ReviewError) as err:
             raise sdk.exceptions.ToolError(str(err)) from None
 
     @server.tool()
@@ -158,6 +161,68 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
     def screenshot(width: int = 1200, height: int = 800) -> Any:  # noqa: ANN401
         """Capture the live view as an image. The user must have the viewer open in a browser."""
         return sdk.Image(data=run(workbench.screenshot, width, height), format="png")
+
+    @server.tool()
+    def start_review(
+        project: str, params: dict[str, Any], recipe: str | None = None
+    ) -> dict[str, Any]:
+        """Start (or resume) a region review: a view with a review layer the user draws in.
+
+        `params` are the review recipe's parameters, e.g. {"mouse": "800792", "round": "R2"}.
+        Regions are saved as they're drawn and come back when the same review is started
+        again. Tell the user the hotkeys (Alt+1… label the hovered region).
+        """
+        return run(workbench.start_review, project, params, recipe)
+
+    @server.tool()
+    def mark_region(
+        labels: dict[str, Any] | None = None,
+        size_um: float | None = None,
+        depth_um: float = 10.0,
+        center_um: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """Add a labelled box around what the user is looking at now.
+
+        Use for "mark this view as bad alignment". The box spans the current field of view
+        (or size_um) and depth_um in z, centred on the current position (or center_um,
+        [x, y, z] µm). `labels` maps review fields to values, e.g. {"alignment": "bad"}.
+        """
+        return run(workbench.mark_region, labels, size_um, depth_um, center_um)
+
+    @server.tool()
+    def label_regions(
+        labels: dict[str, Any], ids: list[str] | None = None, last: int | None = None
+    ) -> dict[str, Any]:
+        """Set labels on regions: by id, the last N drawn, or (default) the one selected.
+
+        E.g. labels={"expression": "weak", "gene": "Vip"}, last=5. A null value clears a field.
+        """
+        return run(workbench.label_regions, labels, ids, last)
+
+    @server.tool()
+    def review_summary() -> dict[str, Any]:
+        """Count the review's regions by shape and label, and list the latest ones."""
+        return run(workbench.review_summary)
+
+    @server.tool()
+    def export_review(path: str | None = None) -> dict[str, Any]:
+        """Export the review as CSV: one row per region with labels, µm bounds and voxel slices.
+
+        Voxel start/stop columns per grid (e.g. level 0 and 2) can slice the zarr stores
+        directly. A JSON file beside the CSV records the review and a link to the view.
+        """
+        return run(workbench.export_review, path)
+
+    @server.tool()
+    def cells_in_regions(
+        where: dict[str, Any] | None = None, entity: str | None = None
+    ) -> dict[str, Any]:
+        """Find the cells whose centroids lie in the review's boxes and ellipsoids.
+
+        `where` keeps only regions with these labels, e.g. {"alignment": "bad"}. Returns
+        counts per region and the path of a CSV listing every (region, cell) pair.
+        """
+        return run(workbench.cells_in_regions, where, entity)
 
     return server
 
