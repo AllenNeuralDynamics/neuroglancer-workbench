@@ -146,8 +146,9 @@ class DirSource:
 def find_asset_file(url: str, roots: list[Path]) -> Path:
     """Find a ``co-asset://<asset name>/<path>`` file in local copies of data assets.
 
-    Looks for ``<root>/<asset name>/<path>`` in each root, then for a single
-    ``<root>/<any folder>/<path>`` (caches named by asset id rather than name).
+    Looks for ``<root>/<asset name>/<path>`` in each root, then for a copy in a folder named
+    otherwise (e.g. by asset id) whose ``data_description.json`` names the asset. A file
+    with the right name in an unconfirmed folder is not used: it may be another run.
 
     Parameters
     ----------
@@ -164,7 +165,7 @@ def find_asset_file(url: str, roots: list[Path]) -> Path:
     Raises
     ------
     SourceError
-        If no copy, or more than one candidate, is found.
+        If no confirmed copy is found.
     """
     parsed = urlparse(url)
     name, inner = parsed.netloc, parsed.path.lstrip("/")
@@ -172,18 +173,39 @@ def find_asset_file(url: str, roots: list[Path]) -> Path:
         if (root / name / inner).is_file():
             return root / name / inner
     found = sorted({p for root in roots if root.is_dir() for p in root.glob(f"*/{inner}")})
-    if len(found) == 1:
-        return found[0]
-    where = ", ".join(str(r) for r in roots)
+    for path in found:
+        if _asset_name(path.parent) == name:
+            return path
+    target = f"<root>/{name}/{inner}"
     if found:
         raise SourceError(
-            f"{url}: several local copies ({', '.join(map(str, found))}); "
-            f"copy the right one to <root>/{name}/{inner}"
+            f"{url}: found {', '.join(map(str, found))}, but can't confirm it is asset '{name}' "
+            f"(no matching data_description.json); copy or link it to {target}"
         )
+    where = ", ".join(str(r) for r in roots)
     raise SourceError(
         f"{url}: Code Ocean data asset '{name}' is not available locally; download "
-        f"{inner} from it into <root>/{name}/ (roots: {where})"
+        f"{inner} from it into {target} (roots: {where})"
     )
+
+
+def _asset_name(folder: Path) -> str | None:
+    """Read the asset name from a folder's ``data_description.json``.
+
+    Parameters
+    ----------
+    folder : Path
+        Local copy of a data asset.
+
+    Returns
+    -------
+    str or None
+        The ``name``, or None if there is no readable description.
+    """
+    try:
+        return json.loads((folder / "data_description.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 class HttpSource:
@@ -309,6 +331,9 @@ class HttpSource:
             if self.cache_dir and (self.cache_dir / local_path(url)).is_file():
                 return self.cache_dir / local_path(url)
             return find_asset_file(url, self.asset_roots)
+        if len(urlparse(url).scheme) <= 1:  # already a local path
+            self.read_bytes(url)
+            return Path(url)
         data = self.read_bytes(url)
         target = self.cache_dir / local_path(url) if self.cache_dir else None
         if target is not None and target.is_file():

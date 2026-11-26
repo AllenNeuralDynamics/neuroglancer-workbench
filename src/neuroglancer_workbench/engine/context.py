@@ -461,7 +461,7 @@ class RenderContext:
                 raise EngineError(f"table '{name}': {err}") from None
 
         try:
-            return self.memo(("query", url, column, frozen), run)
+            return self.memo(("query", name, url, column, frozen), run)
         except SourceError as err:
             raise EngineError(f"table '{name}': {err}") from None
 

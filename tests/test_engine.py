@@ -670,8 +670,8 @@ def test_duckdb_tables(ctx: RenderContext) -> None:
     assert ctx.table_values("cells", "cell_id", {"tag": "zz"}) == []
     with pytest.raises(EngineError, match="has no column 'q'"):
         ctx.table_values("cells", "q", {})
-    with pytest.raises(EngineError, match="table 'broken': .*nope"):
-        ctx.table_rows("broken", {})
+    with pytest.raises(EngineError, match="table 'broken': "):
+        ctx.table_rows("broken", {"big": "yes"})  # same file and filters as 'feats' above
     with pytest.raises(EngineError, match="table 'gone': .*gone.parquet"):
         ctx.table_rows("gone", {})
 
@@ -853,11 +853,15 @@ def test_local_path() -> None:
 
 
 def test_asset_files(tmp_path: Path) -> None:
-    """co-asset:// files: a cache copy, a folder named like the asset, or one unique match."""
+    """co-asset:// files: a cache copy, a folder named like the asset, or a confirmed copy."""
     cache, data = tmp_path / "cache", tmp_path / "data"
-    (cache / "data-assets" / "id-1").mkdir(parents=True)
-    (cache / "data-assets" / "id-1" / "t.parquet").write_bytes(b"by id")
+    by_id = cache / "data-assets" / "id-1"
+    by_id.mkdir(parents=True)
+    (by_id / "t.parquet").write_bytes(b"by id")
     src = HttpSource(cache, asset_roots=[cache / "data-assets", data])
+    with pytest.raises(SourceError, match="can't confirm it is asset 'A'"):
+        src.read_bytes("co-asset://A/t.parquet")
+    (by_id / "data_description.json").write_text('{"name": "A"}', encoding="utf-8")
     assert src.read_bytes("co-asset://A/t.parquet") == b"by id"
     (data / "A").mkdir(parents=True)
     (data / "A" / "t.parquet").write_bytes(b"mounted")
@@ -865,14 +869,13 @@ def test_asset_files(tmp_path: Path) -> None:
     (cache / "co-asset" / "A").mkdir(parents=True)
     (cache / "co-asset" / "A" / "t.parquet").write_bytes(b"cached")
     assert src.read_bytes("co-asset://A/t.parquet") == b"cached"
-    (data / "id-2").mkdir()
-    (data / "id-2" / "u.parquet").write_bytes(b"")
-    (cache / "data-assets" / "id-1" / "u.parquet").write_bytes(b"")
-    with pytest.raises(SourceError, match="several local copies"):
-        src.file("co-asset://B/u.parquet")
     with pytest.raises(SourceError, match="'C' is not available locally"):
         find_asset_file("co-asset://C/v.parquet", [tmp_path / "none"])
     assert HttpSource(None).asset_roots == [sources.CAPSULE_DATA]
+    local = by_id / "t.parquet"
+    assert src.file(str(local)) == local
+    with pytest.raises(SourceError, match="can't read"):
+        src.file(str(by_id / "missing.parquet"))
 
 
 def test_local_files(tmp_path: Path) -> None:
