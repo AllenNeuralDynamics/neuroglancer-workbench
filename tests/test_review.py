@@ -518,14 +518,21 @@ def test_cells_in_regions_errors(eng_wb: tuple[Workbench, dict[str, Any]], tmp_p
         wb.cells_in_regions()
 
 
+def test_run_recipe_starts_reviews(wb: Workbench) -> None:
+    """Running a recipe with a review layer starts the review, hotkeys and all."""
+    out = wb.run_recipe("hcr_ctl", "review_round", R2)
+    assert wb._review is not None and out["review"] == wb._review.id and "Alt+3" in out["hotkeys"]
+
+
 def test_review_ends_when_the_view_changes(wb: Workbench) -> None:
     """Another render, a link or undo ends the review, so its file is never overwritten."""
     wb.start_review("hcr_ctl", R2, reviewer="t")
     wb.mark_region({"alignment": "bad"}, center_um=[1, 2, 3])
     saved = wb._review.path("review.json")
     viewer = wb._viewer
-    # Same round with other genes: a view with an empty layer of the same name.
-    wb.run_recipe("hcr_ctl", "review_round", {**R2, "genes": ["Tac"]})
+    # A view with an empty layer of the same name (e.g. a pasted link) ends the review.
+    empty = {"layers": [{"type": "annotation", "name": "R2 review", "annotations": []}]}
+    wb.open_link("https://ng/#!" + json.dumps(empty))
     assert wb._review is None
     viewer.callbacks[0](viewer.state)
     viewer.keys["alt+digit3"]({"selectedValues": {"R2 review": {"annotationId": "x"}}})

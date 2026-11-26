@@ -25,7 +25,7 @@ DEFAULT_DEPTH_UM = 10.0
 DEFAULT_SIZE_UM = 50.0
 
 
-def _has_review_layer(steps: Any) -> bool:  # noqa: ANN401
+def has_review_layer(steps: Any) -> bool:  # noqa: ANN401
     """Whether recipe steps (at any depth) include a review layer.
 
     Parameters
@@ -39,9 +39,9 @@ def _has_review_layer(steps: Any) -> bool:  # noqa: ANN401
         True if a ``review_layer`` block is found.
     """
     if isinstance(steps, dict):
-        return steps.get("block") == "review_layer" or any(map(_has_review_layer, steps.values()))
+        return steps.get("block") == "review_layer" or any(map(has_review_layer, steps.values()))
     if isinstance(steps, list):
-        return any(map(_has_review_layer, steps))
+        return any(map(has_review_layer, steps))
     return False
 
 
@@ -111,7 +111,7 @@ class ReviewTools:
         """
         pack = self.pack(project)
         if recipe is None:
-            recipe = next((r.id for r in pack.recipes.values() if _has_review_layer(r.build)), None)
+            recipe = next((r.id for r in pack.recipes.values() if has_review_layer(r.build)), None)
             if recipe is None:
                 raise ReviewError(f"project '{project}' has no recipe with a review layer")
         view = self._render(project, recipe, params)

@@ -546,7 +546,15 @@ def annotations_from_table(
     """
     settings = ctx.pack.resolve_preset(ctx.render(args.get("preset", "base.annotation_points")))
     table = args["table"]
-    rows = ctx.table_rows(table, ctx.render(args.get("filter") or {}))
+    filters = ctx.render(args.get("filter") or {})
+    rows = ctx.table_rows(table, filters)
+    for column, wanted in filters.items():
+        found = {row.get(column) for row in rows}
+        missing = [
+            v for v in (wanted if isinstance(wanted, list) else [wanted]) if str(v) not in found
+        ]
+        if missing:
+            ctx.warn(f"{ctx.render(args['name'])}: {column} {missing} not in table '{table}'")
     unique = ctx.render(args.get("unique_by") or [])
     if unique:
         seen, kept = set(), []

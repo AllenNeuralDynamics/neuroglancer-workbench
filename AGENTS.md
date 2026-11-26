@@ -10,6 +10,7 @@ project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
 - `src/neuroglancer_workbench/testkit/plugin.py`: the pytest plugin that turns each `project.yaml` into contract
   tests.
 - `src/neuroglancer_workbench/cli.py`: the `ngw` command.
+- `src/neuroglancer_workbench/evals/`: agent eval harness (cases, checks, models, runner); `ngw eval run`.
 - `projects/<id>/`: project packs. The engine must never hard-code a project.
 - `tests/`: engine tests. `tests/conftest.py` holds a minimal pack that tests mutate.
 
@@ -30,4 +31,6 @@ uv run ngw project validate
 - **New validation:** each rule gets a case in `tests/test_loader.py::CASES` with the message it must produce.
 - **Pack facts:** pack facts must be verified against real assets and recorded in that pack's `CONTEXT.md`.
   Unpublished inputs are `pending: true`.
+- **Tool or instruction changes:** after changing MCP tool descriptions, server instructions or recipes, rerun
+  `ngw eval run --offline --models haiku` (cheap) and compare with the last report before merging.
 - **Branches:** work branches from `dev`. PRs go to `dev` and reference the tracking issue (`Part of #3`).

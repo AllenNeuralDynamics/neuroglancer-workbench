@@ -27,6 +27,8 @@ uv run ngw project init my_project --name "My project"
 uv run ngw project validate projects/my_project      # repeat until clean
 uv run ngw recipe render my_project overview -p dataset=...   # open the link and check it
 uv run pytest projects/my_project                    # the same checks, as contract tests
+# 3. Add evals/ cases for what scientists will ask, then try them with a real model
+uv run ngw eval run projects/my_project/evals --offline --models haiku
 ```
 
 Then open a PR and ask a project scientist to review it.
@@ -115,6 +117,45 @@ uv run ngw recipe render my_project overview -p dataset=... --offline   # what t
 
 A file missing from the fixtures fails the render, and the message names the URL to fetch. The exception is
 auto-contrast: a channel without fixture chunks falls back to the preset's `fallback_range`, with a warning.
+
+### `evals/*.yaml`
+
+Agent eval cases: what a scientist asks, and how to tell that an agent driving the MCP tools got it right. A file
+holds one case or `cases: [...]`; cases run offline against `fixtures/data`, so use datasets and ids the fixtures
+cover.
+
+```yaml
+cases:
+  - id: cell_in_round                 # unique in the pack
+    description: Go to one cell in one round.
+    tags: [navigation]
+    setup:                            # optional starting state; each tool call must succeed
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - set_position: [283.4, 189.8, 124.5]   # as if the user navigated here (µm)
+    turns:
+      - user: Take me to cell 4 in round 2 of mouse 800792.
+        script:                       # the ideal run: tool calls, then the answer
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+          - answer: Cell 4 in R2 is open.
+    checks:
+      - recipe: cell
+      - segments: {layer: "cells$", ids: [4]}
+      - centered_on: {entity: cell, dataset: "800792", key: {cell_id: 4}, rounds: [R2], tolerance_um: 2}
+      - max_tool_calls: 5
+```
+
+- **Scripts:** `pytest` replays every script through the real tools and runs the checks. This proves each case is
+  solvable and each check is right, without calling a model.
+- **Checks:**
+  - tools: `tool_called`, `tool_not_called`, `tool_args` (subset match), `max_tool_calls`;
+  - the resulting view: `recipe`, `layers` (`contains`, `not_contains`, `visible`, `hidden`; regexes), `segments`,
+    `panels`, `annotations`, `centered_on`;
+  - the review: `review` (`regions`, `labels`, `matching`), `exported`;
+  - the answer: `answer` (`contains`, `contains_any`, `not_contains`, `asks`).
+- **Write checks on outcomes, not paths.** A model may call `describe_project` first or pass a different but valid
+  parameter; check the view it ends with. Keep `max_tool_calls` generous, since it is a budget, not the ideal.
 
 ## How rendering works
 

@@ -433,6 +433,14 @@ Run from phase 1, on the MCP surface first.
   in-app model from this table. Coding-agent users bring their own model; the eval tells us which models the tool
   descriptions work for.
 - **Plumbing:** `pydantic-evals`, OpenTelemetry traces, a CI smoke subset on one cheap model, the full matrix on demand.
+  - *Built (2026-11):* a small harness (`neuroglancer_workbench.evals`) on the Anthropic SDK and an in-process MCP
+    client instead of Pydantic AI and pydantic-evals. The agent loop is ~50 lines, and owning it keeps traces,
+    costs and thinking blocks exact. Pydantic AI stays the plan for the multi-provider in-app agent (phase 4).
+  - CI replays each case's scripted ideal run instead of calling a model; real models run on demand.
+  - *First matrix* (19 cases × 2 repeats, offline): haiku, sonnet, opus and fable each passed 95% of runs. Per task,
+    haiku took 3 s p50 for $0.002 and fable 6 s for $0.16. The failures led to three fixes: run_recipe on a review
+    recipe starts the review; point layers warn about missing ids; and the recipe catalog moved into the server
+    instructions, saving the usual list_projects and describe_project calls.
 - **Per-pack cases:** engine-level cases live in `evals/`; each pack adds its own `projects/<id>/evals/*.yaml`, so
   integrating a project includes proving agents can drive its recipes.
 
