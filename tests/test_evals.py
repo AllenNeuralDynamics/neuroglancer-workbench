@@ -903,6 +903,8 @@ def test_case_details() -> None:
     assert "| m1 | 1/2 | T1: run_recipe; T2: get_view ✗ | a \\| b c |" in text
     assert "| m2 | 1/1 | run_recipe | " + "x" * 239 + "… |" in text
     assert "| m1 | 1/1 | (none) |" in text
+    broken = Result("p/d", "m1", 0, False, tool_calls=calls, turns=turns[:1])
+    assert "T1: run_recipe; T2: get_view ✗" in report_markdown([broken])
     assert "## What was tested" not in report_markdown(results, details=False)
 
 

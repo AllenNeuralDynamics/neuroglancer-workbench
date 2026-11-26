@@ -942,6 +942,21 @@ def test_zarr_extent() -> None:
         zarr.extent_um(src, "um", 3)
     with pytest.raises(SourceError, match="unsupported unit 'foot'"):
         zarr.extent_um(src, "ft")
+    # Multiscale-level transforms apply on top; old (0.3) layouts are reported, not crashed on.
+    outer = ome()
+    outer["multiscales"][0]["coordinateTransformations"] = [
+        {"type": "translation", "translation": [0, 0, 5, 0, 0]}
+    ]
+    old = {"multiscales": [{"axes": ["z", "y", "x"], "datasets": [{"path": "0"}]}]}
+    files.update({
+        "outer/.zattrs": json.dumps(outer).encode(),
+        "outer/0/.zarray": shape,
+        "old/.zattrs": json.dumps(old).encode(),
+        "old/0/.zarray": shape,
+    })
+    assert zarr.extent_um(src, "outer")["z"] == (5.0, 25.0)
+    with pytest.raises(SourceError, match="can't read the volume's bounds"):
+        zarr.extent_um(src, "old")
 
 
 def test_views_centre_on_the_volume(ctx: RenderContext) -> None:
@@ -953,6 +968,13 @@ def test_views_centre_on_the_volume(ctx: RenderContext) -> None:
     run_steps([{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], ctx, b)
     assert b.default_center == [1.0, 2.0, 10.0]
     assert assemble(b, ["t", "c", "z", "y", "x"])["position"][:3] == [1.0, 2.0, 10.0]
+    flat = ome()
+    flat["multiscales"][0]["axes"][2]["type"] = "channel"  # no z: no centre, and no crash
+    ctx.source.files["s3://b/r1/ch_405.zarr/.zattrs"] = json.dumps(flat).encode()
+    fresh = RenderContext(ctx.pack, ctx.source, ctx.record, ctx.variables)
+    b = Builder()
+    run_steps([{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], fresh, b)
+    assert b.default_center is None
 
 
 def test_zarr_chunks() -> None:

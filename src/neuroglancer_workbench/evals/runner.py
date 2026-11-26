@@ -537,8 +537,8 @@ def _tool_path(run: Result) -> str:
         )
     if not turns:
         return "(none)"
-    if len(run.turns) <= 1:
-        return " → ".join(turns.get(0, []))
+    if len(run.turns) <= 1 and set(turns) == {0}:
+        return " → ".join(turns[0])
     return "; ".join(f"T{t + 1}: {' → '.join(names)}" for t, names in sorted(turns.items()))
 
 
