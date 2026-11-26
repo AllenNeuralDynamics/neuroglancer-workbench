@@ -225,7 +225,11 @@ def _render(args: argparse.Namespace) -> int:
     try:
         pack = load_pack(_pack_root(args))
         root = pack.root / "fixtures" / "data"
-        source = DirSource(root) if args.offline else HttpSource(default_cache_dir())
+        source = (
+            DirSource(root)
+            if args.offline
+            else HttpSource(default_cache_dir(), refresh=args.refresh)
+        )
         view = render_recipe(pack, args.recipe, params, source)
     except (PackValidationError, EngineError) as err:
         print(f"error: {err}", file=sys.stderr)
@@ -328,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-p", "--param", action="append", default=[], help="name=value (lists: a,b,c)"
     )
     render.add_argument("--offline", action="store_true", help="read only the pack's fixtures")
+    render.add_argument("--refresh", action="store_true", help="re-fetch data, ignoring the cache")
     render.add_argument("--json", action="store_true", help="print state, warnings and provenance")
     render.add_argument("--dir", default="projects", help="directory holding packs")
     render.set_defaults(func=_render)

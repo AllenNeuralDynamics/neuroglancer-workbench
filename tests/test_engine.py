@@ -11,7 +11,7 @@ import numcodecs
 import numpy as np
 import pytest
 
-from neuroglancer_workbench.engine import EngineError, discovery, render_recipe, zarr
+from neuroglancer_workbench.engine import EngineError, discovery, render_recipe, sources, zarr
 from neuroglancer_workbench.engine.context import RenderContext, _Namespace
 from neuroglancer_workbench.engine.layers import Builder, Panel, run_steps
 from neuroglancer_workbench.engine.render import coerce_params
@@ -26,7 +26,7 @@ from neuroglancer_workbench.engine.sources import (
 from neuroglancer_workbench.engine.state import assemble, panel_layout, state_url
 from neuroglancer_workbench.packs import Pack, load_pack
 from neuroglancer_workbench.packs.models import DiscoverySpec, RecipeSpec
-from neuroglancer_workbench.packs.templates import TemplateError, lookup
+from neuroglancer_workbench.packs.templates import TemplateError, lookup, render
 from tests.conftest import write_files
 
 GENES = {"r1": {"405": "Rn28s", "488": "GFP", "561": "Slc"}, "r2": {"405": "Rn28s", "594": "Tac"}}
@@ -504,6 +504,9 @@ def test_render_errors(pack: Pack, source: MemorySource) -> None:
         ("bool", "0", False),
         ("bool", True, True),
         ("int", "3", 3),
+        ("int", "9007199254740993", 9007199254740993),
+        ("int", "4.0", 4),
+        ("int", 7, 7),
         ("float", "2.5", 2.5),
         ("str", 5, "5"),
         ("list[int]", "1, 2,", [1, 2]),
@@ -630,6 +633,16 @@ def test_lookup_falls_back_to_attributes() -> None:
         lookup("x.nope", {"x": 3}, {})
     with pytest.raises(TemplateError, match="'y' is not defined"):
         lookup("y", {}, {})
+
+
+def test_render_applies_format_specs() -> None:
+    """Format specs and conversions work as in str.format; a lone field keeps its type."""
+    ns = {"w": "405", "z": 7.123456}
+    assert render("ch_{w:>5}_{z:.1f}_{w!r}", ns, {}) == "ch_  405_7.1_'405'"
+    assert render("{z:.0f}", ns, {}) == "7"
+    assert render("{z}", ns, {}) == 7.123456
+    with pytest.raises(TemplateError, match="can't format '405' with 'd'"):
+        render("{w:d}", ns, {})
 
 
 # --- block errors and edge cases -----------------------------------------------------------
@@ -799,6 +812,72 @@ def test_http_source_caches(tmp_path: Path) -> None:
     assert src.read_bytes(str(local)) == b"x"
     with pytest.raises(SourceError, match="can't read"):
         src.read_bytes(str(tmp_path / "missing.txt"))
+
+
+def test_http_source_refreshes_mutable_urls(tmp_path: Path) -> None:
+    """Non-S3 URLs are re-fetched (cache only when offline); refresh re-fetches S3 too."""
+    responses = {"https://h/rec.json": b"v1", "https://b.s3.amazonaws.com/k": b"s3"}
+    calls: list[str] = []
+
+    def opener(url: str) -> io.BytesIO:
+        """Serve ``responses``.
+
+        Parameters
+        ----------
+        url : str
+            Requested URL.
+
+        Returns
+        -------
+        io.BytesIO
+            Response body.
+
+        Raises
+        ------
+        OSError
+            When the URL is not served (offline).
+        """
+        calls.append(url)
+        if url not in responses:
+            raise OSError("offline")
+        return io.BytesIO(responses[url])
+
+    src = HttpSource(tmp_path, opener)
+    assert src.read_bytes("https://h/rec.json") == b"v1"
+    responses["https://h/rec.json"] = b"v2"
+    assert src.read_bytes("https://h/rec.json") == b"v2"
+    del responses["https://h/rec.json"]
+    assert src.read_bytes("https://h/rec.json") == b"v2"
+    assert len(calls) == 3
+    src.read_bytes("s3://b/k")
+    fresh = HttpSource(tmp_path, opener, refresh=True)
+    assert fresh.read_bytes("s3://b/k") == b"s3"
+    assert calls.count("https://b.s3.amazonaws.com/k") == 2
+    with pytest.raises(SourceError, match="offline"):
+        fresh.read_bytes("https://h/rec.json")
+
+
+def test_http_source_survives_cache_write_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache that can't be written still returns the data and leaves no partial files."""
+    (tmp_path / "s3").write_text("a file where the cache wants a folder")
+    assert HttpSource(tmp_path, lambda _: io.BytesIO(b"d")).read_bytes("s3://b/k") == b"d"
+
+    def locked(*_: object) -> None:
+        """Simulate a file held by another process.
+
+        Raises
+        ------
+        PermissionError
+            Always.
+        """
+        raise PermissionError("in use")
+
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(sources.os, "replace", locked)
+    assert HttpSource(cache, lambda _: io.BytesIO(b"d")).read_bytes("s3://b/k") == b"d"
+    assert list((cache / "s3" / "b").iterdir()) == []
 
 
 def test_read_json_rejects_invalid() -> None:

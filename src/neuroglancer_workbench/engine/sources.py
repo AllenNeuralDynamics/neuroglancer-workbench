@@ -6,8 +6,10 @@ directory and a pack's ``fixtures/data`` directory are interchangeable.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import tempfile
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -124,17 +126,26 @@ class DirSource:
 class HttpSource:
     """Read URLs over HTTP(S), mapping ``s3://`` to anonymous S3 HTTPS, with a local cache.
 
+    ``s3://`` objects (processed assets, which don't change) are served from the cache once
+    fetched. Other URLs, such as catalog records on GitHub, are fetched every time and fall
+    back to the cached copy only when the network fails.
+
     Parameters
     ----------
     cache_dir : Path or None
         Cache root; None disables caching.
     opener : Callable or None
         Function returning a context-managed response for a URL (for tests).
+    refresh : bool
+        Fetch everything again, ignoring cached copies.
     """
 
-    def __init__(self, cache_dir: Path | None = None, opener: _Opener | None = None) -> None:
+    def __init__(
+        self, cache_dir: Path | None = None, opener: _Opener | None = None, refresh: bool = False
+    ) -> None:
         """Set up the cache and the URL opener."""
         self.cache_dir = cache_dir
+        self.refresh = refresh
         self._open = opener or (lambda u: urllib.request.urlopen(u, timeout=120))  # noqa: S310
 
     @staticmethod
@@ -189,19 +200,44 @@ class HttpSource:
                 raise SourceError(f"can't read {url}: {err}") from err
         http = self.http_url(url)
         target = self.cache_dir / local_path(url) if self.cache_dir else None
-        if target and target.is_file():
+        cached = target is not None and target.is_file()
+        if cached and scheme == "s3" and not self.refresh:
             return target.read_bytes()
         try:
             with self._open(http) as response:
                 data = response.read()
         except Exception as err:  # noqa: BLE001 - any network failure becomes a SourceError
+            if cached and not self.refresh:
+                return target.read_bytes()
             raise SourceError(f"can't fetch {url}: {err}") from err
         if target:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            partial = target.with_name(target.name + ".partial")
-            partial.write_bytes(data)
-            partial.replace(target)
+            _write_atomic(target, data)
         return data
+
+
+def _write_atomic(target: Path, data: bytes) -> None:
+    """Write a cache file via a uniquely named temporary file; a failed write is skipped.
+
+    Parameters
+    ----------
+    target : Path
+        Cache file.
+    data : bytes
+        Content.
+    """
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=target.name, suffix=".partial")
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(tmp, target)
+    except OSError:
+        # Another process may hold the file (Windows) or the cache may be read-only; the
+        # caller still gets the data, it just isn't cached this time.
+        if tmp:
+            with contextlib.suppress(OSError):
+                Path(tmp).unlink()
 
 
 def read_json(source: DataSource, url: str) -> Any:  # noqa: ANN401

@@ -74,6 +74,13 @@ def _scalar(kind: str, value: Any, name: str) -> Any:  # noqa: ANN401
         raise EngineError(f"parameter '{name}': expected true/false, got {value!r}")
     if isinstance(value, bool):
         raise EngineError(f"parameter '{name}': expected {kind}, got {value!r}")
+    if kind == "int":
+        if isinstance(value, int):
+            return value
+        try:
+            return int(str(value).strip())  # exact for large ids (e.g. uint64 segment labels)
+        except ValueError:
+            pass
     try:
         number = float(value)
     except (TypeError, ValueError):

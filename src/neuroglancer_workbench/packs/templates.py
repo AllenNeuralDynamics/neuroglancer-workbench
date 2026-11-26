@@ -222,6 +222,11 @@ def render(value: Any, namespace: Any, variables: dict[str, Any]) -> Any:  # noq
     -------
     Any
         The rendered value.
+
+    Raises
+    ------
+    TemplateError
+        If a field can't be formatted with its format spec.
     """
     if isinstance(value, dict):
         return {k: render(v, namespace, variables) for k, v in value.items()}
@@ -230,11 +235,25 @@ def render(value: Any, namespace: Any, variables: dict[str, Any]) -> Any:  # noq
     if not isinstance(value, str):
         return value
     parts = list(Formatter().parse(value))
-    if len(parts) == 1 and parts[0][0] == "" and parts[0][1]:
+    if (
+        len(parts) == 1
+        and parts[0][0] == ""
+        and parts[0][1]
+        and not parts[0][2]
+        and not parts[0][3]
+    ):
         return lookup(parts[0][1], namespace, variables)
     out = []
-    for literal, field, _, _ in parts:
+    for literal, field, spec, conversion in parts:
         out.append(literal)
         if field is not None:
-            out.append(str(lookup(field, namespace, variables)))
+            found = lookup(field, namespace, variables)
+            try:
+                if conversion:
+                    found = Formatter().convert_field(found, conversion)
+                out.append(format(found, spec or ""))
+            except (TypeError, ValueError) as err:
+                raise TemplateError(
+                    f"'{field}': can't format {found!r} with '{spec}' ({err})"
+                ) from None
     return "".join(out)

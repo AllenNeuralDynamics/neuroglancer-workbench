@@ -113,6 +113,9 @@ auto-contrast: a channel without fixture chunks falls back to the preset's `fall
 
 - **Sources:** online renders read public S3 over HTTPS, cached under the shared cache (`NGW_CACHE_DIR`,
   `BIRD_CACHE_ROOT` or `.cache/` beside `bird.code-workspace`). Offline renders read `fixtures/data/`.
+  - `s3://` objects are processed assets and don't change, so they're cached for good.
+  - Other URLs, such as catalog records, are fetched every time; the cached copy is used only when offline.
+  - `--refresh` re-fetches everything.
 - **Coordinates:** the state uses global `x, y, z` in µm, plus the stores' other axes. OME-Zarr stores are
   loaded as plain `zarr://` sources, and Neuroglancer reads their scales. Bare arrays (no OME metadata, e.g.
   masks) get a transform from their `grid` or `voxel_size`.
