@@ -465,7 +465,16 @@ Run from phase 1, on the MCP surface first.
   - Review layers keep their `enum` properties and their bound drawing tool (box).
   - States with only annotation layers declare just `x, y, z`. Neuroglancer drops global dimensions that no
     layer uses, which would invalidate the position.
-- **Still open:** the live viewer on Code Ocean cloud workstations.
+- **Live viewer (Neuroglancer's Python server): go locally.**
+  - Engine states go into `neuroglancer.ViewerState` and come back unchanged, including multi-panel layouts and
+    annotation properties.
+  - The passport renders in the served viewer; screenshots work through `async_screenshot`, with a timeout.
+  - Browser edits reach Python through change callbacks.
+- **Short links: go.**
+  - Neuroglancer loads `#!s3://bucket/key.json` pointers (checked with the pipeline's `fused_ng.json`).
+  - `aind-scratch-data` is public-read with CORS `*`, so `s3://aind-scratch-data/neuroglancer-workbench/` can
+    hold states. The local `codeocean-reader` user can't write there; a role with write access is needed.
+- **Still open:** the live viewer from a Code Ocean cloud workstation (`--bind 0.0.0.0` plus port forwarding).
 
 **Packaging:**
 - **New repo** in the AllenNeuralDynamics org (MIT), started from `aind-library-template` like v1. The 2.0 design

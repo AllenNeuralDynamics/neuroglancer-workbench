@@ -8,6 +8,8 @@ import io
 import json
 import re
 import sys
+import time
+import webbrowser
 from pathlib import Path
 
 from neuroglancer_workbench.engine import (
@@ -15,12 +17,24 @@ from neuroglancer_workbench.engine import (
     EngineError,
     HttpSource,
     SourceError,
+    View,
     default_cache_dir,
     render_recipe,
 )
 from neuroglancer_workbench.engine.sources import local_path
 from neuroglancer_workbench.packs import PackValidationError, discover_packs, load_pack
 from neuroglancer_workbench.packs.models import SLUG_PATTERN
+from neuroglancer_workbench.viewers import (
+    STORE_ENV,
+    LinkError,
+    LiveViewer,
+    ViewerError,
+    expand_link,
+    share_link,
+    store_from_env,
+    summarize,
+)
+from neuroglancer_workbench.viewers.live import DEFAULT_BIND
 
 _PROJECT_TEMPLATE = """\
 schema_version: "0.1"
@@ -202,18 +216,18 @@ def _pack_root(args: argparse.Namespace) -> Path:
     return given if (given / "project.yaml").exists() else Path(args.dir) / args.pack
 
 
-def _render(args: argparse.Namespace) -> int:
-    """Render a recipe and print its link (or JSON).
+def _render_view(args: argparse.Namespace) -> View | int:
+    """Render the recipe named by CLI arguments (shared by ``recipe render`` and ``view``).
 
     Parameters
     ----------
     args : argparse.Namespace
-        Parsed ``recipe render`` arguments.
+        Arguments with ``pack``, ``recipe``, ``param``, ``offline``, ``refresh`` and ``dir``.
 
     Returns
     -------
-    int
-        0 on success, 1 on failure.
+    View or int
+        The view, or an exit code after printing the error.
     """
     params = {}
     for item in args.param:
@@ -230,22 +244,124 @@ def _render(args: argparse.Namespace) -> int:
             if args.offline
             else HttpSource(default_cache_dir(), refresh=args.refresh)
         )
-        view = render_recipe(pack, args.recipe, params, source)
+        return render_recipe(pack, args.recipe, params, source)
     except (PackValidationError, EngineError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
+
+
+def _render(args: argparse.Namespace) -> int:
+    """Render a recipe and print its link (or JSON).
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``recipe render`` arguments.
+
+    Returns
+    -------
+    int
+        0 on success, 1 or 2 on failure.
+    """
+    view = _render_view(args)
+    if isinstance(view, int):
+        return view
+    warnings = list(view.warnings)
+    url = view.url
+    if args.share:
+        try:
+            store = store_from_env()
+        except LinkError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        if store is None:
+            warnings.append(f"{STORE_ENV} is not set, so the link carries the state inline")
+        else:
+            link = share_link(view.state, store, provenance=view.ran_with)
+            url = link.url
+            warnings += link.warnings
     if args.json:
-        out = {
-            "url": view.url,
-            "warnings": view.warnings,
-            "ran_with": view.ran_with,
-            "state": view.state,
-        }
+        out = {"url": url, "warnings": warnings, "ran_with": view.ran_with, "state": view.state}
         print(json.dumps(out, indent=1))
     else:
-        print(view.url)
-        for warning in view.warnings:
+        print(url)
+        for warning in warnings:
             print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _expand(args: argparse.Namespace) -> int:
+    """Print the state behind a Neuroglancer link, summarized or in full.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``link expand`` arguments.
+
+    Returns
+    -------
+    int
+        0 on success, 1 on failure.
+    """
+    try:
+        state, pointer = expand_link(args.url, HttpSource(default_cache_dir()))
+    except LinkError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    out = state if args.json else {"pointer": pointer, **summarize(state)}
+    print(json.dumps(out, indent=1))
+    return 0
+
+
+def _wait_forever() -> None:
+    """Block until Ctrl+C."""
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+
+
+def _view(args: argparse.Namespace) -> int:
+    """Serve a recipe (or an existing link) in a live viewer until Ctrl+C.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``view`` arguments.
+
+    Returns
+    -------
+    int
+        0 on success, 1 or 2 on failure.
+    """
+    if args.link:
+        try:
+            state, _ = expand_link(args.link, HttpSource(default_cache_dir()))
+        except LinkError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        warnings: list[str] = []
+    elif args.pack and args.recipe:
+        view = _render_view(args)
+        if isinstance(view, int):
+            return view
+        state, warnings = view.state, view.warnings
+    else:
+        print("error: give PACK RECIPE, or --link URL", file=sys.stderr)
+        return 2
+    try:
+        viewer = LiveViewer(args.bind, args.port)
+    except ViewerError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    viewer.show(state)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    print(f"viewer: {viewer.url}  (Ctrl+C to stop)", flush=True)
+    if args.open:
+        webbrowser.open(viewer.url)
+    _wait_forever()
     return 0
 
 
@@ -326,17 +442,49 @@ def build_parser() -> argparse.ArgumentParser:
     recipe = groups.add_parser("recipe", help="render view recipes")
     recipe_cmds = recipe.add_subparsers(dest="command", required=True)
     render = recipe_cmds.add_parser("render", help="render a recipe to a Neuroglancer link")
-    render.add_argument("pack", help="pack id or directory")
-    render.add_argument("recipe", help="recipe id")
-    render.add_argument(
-        "-p", "--param", action="append", default=[], help="name=value (lists: a,b,c)"
-    )
-    render.add_argument("--offline", action="store_true", help="read only the pack's fixtures")
-    render.add_argument("--refresh", action="store_true", help="re-fetch data, ignoring the cache")
+    _recipe_args(render, required=True)
     render.add_argument("--json", action="store_true", help="print state, warnings and provenance")
-    render.add_argument("--dir", default="projects", help="directory holding packs")
+    render.add_argument(
+        "--share", action="store_true", help=f"short link via the state store (${STORE_ENV})"
+    )
     render.set_defaults(func=_render)
+
+    link = groups.add_parser("link", help="work with Neuroglancer links")
+    link_cmds = link.add_subparsers(dest="command", required=True)
+    expand = link_cmds.add_parser("expand", help="show the state behind a link")
+    expand.add_argument("url", help="Neuroglancer link (inline or #!s3://… pointer)")
+    expand.add_argument("--json", action="store_true", help="print the full state")
+    expand.set_defaults(func=_expand)
+
+    view = groups.add_parser("view", help="open a recipe or a link in a live viewer")
+    _recipe_args(view, required=False)
+    view.add_argument("--link", help="open an existing Neuroglancer link instead of a recipe")
+    view.add_argument(
+        "--bind", default=DEFAULT_BIND, help="address to serve on (0.0.0.0 for remote)"
+    )
+    view.add_argument("--port", type=int, default=0, help="port (default: any free port)")
+    view.add_argument("--open", action="store_true", help="open the viewer in a browser")
+    view.set_defaults(func=_view)
     return parser
+
+
+def _recipe_args(cmd: argparse.ArgumentParser, required: bool) -> None:
+    """Add the arguments that select and parameterize a recipe.
+
+    Parameters
+    ----------
+    cmd : argparse.ArgumentParser
+        Sub-command parser.
+    required : bool
+        Whether PACK and RECIPE are required.
+    """
+    nargs = None if required else "?"
+    cmd.add_argument("pack", nargs=nargs, help="pack id or directory")
+    cmd.add_argument("recipe", nargs=nargs, help="recipe id")
+    cmd.add_argument("-p", "--param", action="append", default=[], help="name=value (lists: a,b,c)")
+    cmd.add_argument("--offline", action="store_true", help="read only the pack's fixtures")
+    cmd.add_argument("--refresh", action="store_true", help="re-fetch data, ignoring the cache")
+    cmd.add_argument("--dir", default="projects", help="directory holding packs")
 
 
 def main(argv: list[str] | None = None) -> int:
