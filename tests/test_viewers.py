@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -87,6 +88,7 @@ def test_short_links_are_content_addressed(passport: dict[str, Any]) -> None:
     put = s3.puts[0]
     assert (put["Bucket"], put["ContentType"]) == ("bucket", "application/json")
     assert json.loads(put["Body"]) == passport
+    assert list(json.loads(put["Body"])["dimensions"]) == list(passport["dimensions"])
     assert "cell_passport" in put["Metadata"]["ngw-ran-with"]
     assert s3.puts[1]["Metadata"] == {}
     assert S3LinkStore("s3://bucket", client=s3).put("a.json", b"{}", {}) == "s3://bucket/a.json"
@@ -208,8 +210,6 @@ def live() -> LiveViewer:
 
 def test_live_viewer_show_undo_and_changes(live: LiveViewer, passport: dict[str, Any]) -> None:
     """States round-trip unchanged; undo restores the previous view; changes are reported."""
-    seen = threading.Event()
-    live.on_change(lambda state: seen.set())
     live.show({"layers": [], "layout": "xy"})
     assert live.history == []
     live.show(passport)
@@ -219,24 +219,75 @@ def test_live_viewer_show_undo_and_changes(live: LiveViewer, passport: dict[str,
     assert live.undo() is True
     assert live.state == passport
     assert live.undo() is False
-    assert seen.wait(5)
     assert live.url.startswith("http://127.0.0.1:")
 
 
+def test_change_callbacks_may_change_the_view(live: LiveViewer) -> None:
+    """Callbacks run off Neuroglancer's dispatch lock, so they can push views; errors are logged."""
+    reacted = threading.Event()
+
+    def react(state: dict[str, Any]) -> None:
+        """Answer a change by showing another view, once.
+
+        Parameters
+        ----------
+        state : dict
+            New state.
+        """
+        if state.get("layout") == "xz":
+            live.show({"layers": [], "layout": "yz"})
+            reacted.set()
+
+    def broken(_: dict[str, Any]) -> None:
+        """Fail on every change.
+
+        Raises
+        ------
+        RuntimeError
+            Always.
+        """
+        raise RuntimeError("callback bug")
+
+    live.on_change(broken)
+    live.on_change(react)
+    live.show({"layers": [], "layout": "xz"})
+    assert reacted.wait(5)
+    deadline = time.monotonic() + 5
+    while live.state.get("layout") != "yz" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert live.state["layout"] == "yz"
+
+
 def test_live_viewer_screenshot(live: LiveViewer, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Screenshots come from the browser; with none attached the call times out clearly."""
+    """Screenshots retry until the browser applies the size; with no browser they time out."""
+    sizes = iter([(800, 600), (64, 32)])
 
-    class Reply:
-        """A fake browser reply."""
+    def reply(width: int, height: int) -> SimpleNamespace:
+        """Build a fake browser reply.
 
-        class screenshot:  # noqa: N801 - mirrors neuroglancer's reply shape
-            """Screenshot payload."""
+        Parameters
+        ----------
+        width : int
+            Pixels.
+        height : int
+            Pixels.
 
-            image = b"PNG"
+        Returns
+        -------
+        SimpleNamespace
+            Reply with a ``screenshot``.
+        """
+        return SimpleNamespace(screenshot=SimpleNamespace(image=b"PNG", width=width, height=height))
 
-    monkeypatch.setattr(live._viewer, "async_screenshot", lambda handler: handler(Reply()))
+    monkeypatch.setattr(
+        live._viewer, "async_screenshot", lambda handler: handler(reply(*next(sizes)))
+    )
     assert live.screenshot(size=(64, 32)) == b"PNG"
     assert live._viewer.config_state.state.viewer_size is None
+    monkeypatch.setattr(live._viewer, "async_screenshot", lambda handler: handler(reply(10, 10)))
+    assert live.screenshot() == b"PNG"
+    with pytest.raises(ViewerError, match="kept returning 10x10"):
+        live.screenshot(size=(64, 32))
     monkeypatch.setattr(live._viewer, "async_screenshot", lambda handler: None)
     with pytest.raises(ViewerError, match="no browser is showing the viewer"):
         live.screenshot(timeout=0.01)

@@ -7,13 +7,17 @@ browser at once. Needs the ``live`` extra (``pip install 'neuroglancer-workbench
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 from .summary import summarize
 
 DEFAULT_BIND = "127.0.0.1"
+SCREENSHOT_TRIES = 5
+log = logging.getLogger(__name__)
 
 
 class ViewerError(Exception):
@@ -64,6 +68,9 @@ class LiveViewer:
             viewer = self._ng.Viewer()
         self._viewer = viewer
         self.history: list[dict[str, Any]] = []
+        self._callbacks: list[Callable[[dict[str, Any]], None]] = []
+        self._changed = threading.Event()
+        self._worker: threading.Thread | None = None
 
     @property
     def url(self) -> str:
@@ -124,14 +131,38 @@ class LiveViewer:
         return summarize(self.state)
 
     def on_change(self, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Call ``callback(state)`` whenever the state changes, including browser edits.
+        """Call ``callback(state)`` after the state changes, including browser edits.
+
+        Callbacks run on a separate worker thread, so they may change the view (Neuroglancer
+        dispatches its own callbacks under a non-reentrant lock). Bursts of changes, such as
+        dragging, are coalesced: callbacks see the latest state.
 
         Parameters
         ----------
         callback : Callable[[dict], None]
-            Receives the new state. It runs on the server thread, so keep it short.
+            Receives the new state.
         """
-        self._viewer.shared_state.add_changed_callback(lambda: callback(self.state))
+        self._callbacks.append(callback)
+        if self._worker is None:
+            self._viewer.shared_state.add_changed_callback(self._changed.set)
+            self._worker = threading.Thread(target=self._dispatch, daemon=True)
+            self._worker.start()
+
+    def _dispatch(self) -> None:
+        """Deliver changes to the callbacks, forever (daemon thread)."""
+        while True:
+            self._changed.wait()
+            self._changed.clear()
+            self._notify()
+
+    def _notify(self) -> None:
+        """Call every callback with the current state; a failing callback is logged."""
+        state = self.state
+        for callback in list(self._callbacks):
+            try:
+                callback(state)
+            except Exception:  # noqa: BLE001 - one bad callback must not stop the others
+                log.exception("live viewer change callback failed")
 
     def screenshot(self, size: tuple[int, int] | None = None, timeout: float = 30.0) -> bytes:
         """Capture the view as PNG. A browser must have the viewer open.
@@ -158,6 +189,40 @@ class LiveViewer:
                 s.show_ui_controls = False
                 s.show_panel_borders = False
                 s.viewer_size = list(size)
+        deadline = time.monotonic() + timeout
+        try:
+            # The browser may capture before it applies a new size, so check and retry,
+            # as neuroglancer's own (timeout-less) Viewer.screenshot does.
+            for _ in range(SCREENSHOT_TRIES):
+                shot = self._capture(deadline)
+                if size is None or (shot.width, shot.height) == tuple(size):
+                    return shot.image
+        finally:
+            if size is not None:
+                with self._viewer.config_state.txn() as s:
+                    s.show_ui_controls = True
+                    s.show_panel_borders = True
+                    s.viewer_size = None
+        raise ViewerError(f"the browser kept returning {shot.width}x{shot.height}, not {size}")
+
+    def _capture(self, deadline: float) -> Any:  # noqa: ANN401
+        """Request one screenshot and wait for the browser's reply.
+
+        Parameters
+        ----------
+        deadline : float
+            ``time.monotonic()`` value to give up at.
+
+        Returns
+        -------
+        Any
+            The reply's ``screenshot`` (``image``, ``width``, ``height``).
+
+        Raises
+        ------
+        ViewerError
+            If no browser answers before the deadline.
+        """
         done = threading.Event()
         reply: list[Any] = []
 
@@ -172,16 +237,7 @@ class LiveViewer:
             reply.append(result)
             done.set()
 
-        try:
-            self._viewer.async_screenshot(handler)
-            if not done.wait(timeout):
-                raise ViewerError(
-                    f"no browser is showing the viewer; open {self.url} and try again"
-                )
-        finally:
-            if size is not None:
-                with self._viewer.config_state.txn() as s:
-                    s.show_ui_controls = True
-                    s.show_panel_borders = True
-                    s.viewer_size = None
-        return reply[0].screenshot.image
+        self._viewer.async_screenshot(handler)
+        if not done.wait(max(0.0, deadline - time.monotonic())):
+            raise ViewerError(f"no browser is showing the viewer; open {self.url} and try again")
+        return reply[0].screenshot

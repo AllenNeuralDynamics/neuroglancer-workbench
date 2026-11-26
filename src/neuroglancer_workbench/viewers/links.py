@@ -188,8 +188,11 @@ def share_link(
     """
     warnings = []
     if store is not None:
-        data = json.dumps(state, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        name = hashlib.sha256(data).hexdigest()[:20] + ".json"
+        # Hash a canonical form, but upload the original: Neuroglancer reads axis order from
+        # the key order of `dimensions` (and of transforms), so the keys must not be sorted.
+        canonical = json.dumps(state, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        data = json.dumps(state, separators=(",", ":")).encode("utf-8")
+        name = hashlib.sha256(canonical).hexdigest()[:20] + ".json"
         try:
             pointer = store.put(name, data, _metadata(provenance))
         except LinkError as err:
