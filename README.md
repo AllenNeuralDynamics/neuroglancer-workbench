@@ -77,7 +77,7 @@ From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1
 
 `ngw mcp` serves the workbench to coding agents over MCP (stdio). Opening this repo in VS Code registers it through
 [`.vscode/mcp.json`](.vscode/mcp.json); Claude Code reads [`.mcp.json`](.mcp.json). Both run
-`uv run --extra mcp --extra live --extra s3 ngw mcp`.
+`uv run --extra mcp --extra live --extra s3 python -m neuroglancer_workbench.cli mcp` (the same as `ngw mcp`; going through `python -m` keeps Windows from locking `ngw.exe`, which would block `uv sync` while the server runs).
 
 | Tool | What it does |
 |---|---|
