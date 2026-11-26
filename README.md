@@ -15,9 +15,9 @@ consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, 
 the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
-> checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer and the
-> `ngw` CLI work. The MCP server is next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
-> Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
+> checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer, the MCP
+> server and the `ngw` CLI work. The eval harness is next. Design: [docs/proposal.md](docs/proposal.md).
+> Tracking: #3. Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
 ## Project packs
 
@@ -71,7 +71,30 @@ NGW_LINK_STORE=s3://aind-scratch-data/neuroglancer-workbench/ uv run ngw recipe 
 ```
 
 From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1200, 600))`, `.undo()` and
-`.on_change(callback)` are the same operations the MCP server will expose.
+`.on_change(callback)` are the same operations the MCP server exposes.
+
+## MCP server (coding agents)
+
+`ngw mcp` serves the workbench to coding agents over MCP (stdio). Opening this repo in VS Code registers it through
+[`.vscode/mcp.json`](.vscode/mcp.json); Claude Code reads [`.mcp.json`](.mcp.json). Both run
+`uv run --extra mcp --extra live --extra s3 python -m neuroglancer_workbench.cli mcp` (the same as `ngw mcp`; going through `python -m` keeps Windows from locking `ngw.exe`, which would block `uv sync` while the server runs).
+
+| Tool | What it does |
+|---|---|
+| `list_projects`, `describe_project` | Packs, their dataset key, entities, tables and recipes with parameters |
+| `describe_dataset` | What one dataset holds, e.g. the rounds of a mouse and the gene in each channel per round |
+| `run_recipe` | Builds a view and opens it in the live viewer; returns a compact summary, warnings and `viewer_url` |
+| `open_link` | Loads an existing Neuroglancer link (inline or `#!s3://…`) as the current view |
+| `get_view` | Summarizes the current view, including what the user changed in the browser |
+| `screenshot` | Returns the live view as an image (the viewer must be open in a browser) |
+| `share_link` | A link to the current view: short with `NGW_LINK_STORE`, otherwise inline |
+| `open_viewer`, `undo` | Start the live viewer; go back one view |
+
+- **Small responses:** tools return summaries and links, never whole states.
+- **Errors:** expected failures come back as readable tool errors, e.g. an unknown project lists the known ones.
+- **Pack location:** `--packs` or `NGW_PACKS_DIR` (default `./projects`).
+- **Shared core:** the tools are thin wrappers over `neuroglancer_workbench.workbench.Workbench`, which notebooks
+  can also use directly.
 
 ## Contract tests
 

@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "neuroglancer-workbench": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--extra", "mcp", "--extra", "live", "--extra", "s3", "python", "-m", "neuroglancer_workbench.cli", "mcp"],
+      "cwd": "${workspaceFolder}"
+    }
+  }
+}
