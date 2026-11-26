@@ -25,6 +25,7 @@ def minimal_files() -> dict[str, Any]:
             "name": "Demo",
             "description": "A demo project.",
             "variables": ["round"],
+            "defaults": {"round": "R1"},
             "discovery": {"adapter": "static", "key": "dataset", "fields": ["rounds"]},
             "assets": {
                 "root": "s3://bucket/{rounds[round]}",
@@ -33,6 +34,11 @@ def minimal_files() -> dict[str, Any]:
                     "path": "{root}/seg.zarr",
                     "kind": "segmentation",
                     "voxel_size": {"x": 1.0},
+                },
+                "seg2": {
+                    "path": "{root}/seg2.zarr",
+                    "kind": "segmentation",
+                    "grid": {"asset": "img", "level": 2},
                 },
                 "meta": {"path": "{root}/meta.json", "kind": "json"},
             },
@@ -62,6 +68,7 @@ def minimal_files() -> dict[str, Any]:
                     "path": "{root}/cells.parquet",
                     "format": "parquet",
                     "columns": ["cell_id", "x", "y", "z"],
+                    "coordinates": {"units": "voxel", "grid": {"asset": "img"}},
                 },
                 "groups": {
                     "pending": True,

@@ -2,7 +2,8 @@
 
 Pack templates look like ``str.format`` fields, with one difference: an index written as
 a bare name, as in ``{rounds[round]}``, is looked up by the *value* of the variable
-``round`` when rendered, not by the literal key ``"round"``.
+``round`` when rendered, not by the literal key ``"round"``. Use a dot for a literal key:
+``{derived_assets.roi_classifier_3d}``.
 """
 
 from __future__ import annotations

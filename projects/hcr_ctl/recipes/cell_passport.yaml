@@ -1,13 +1,12 @@
 id: cell_passport
 description: >
-  The same cell across rounds - one panel per round, each centred on that round's member of
-  the match, with that round's genes labelled. Zoom is linked; positions are per round.
-status: pending
-requires: [entities.match]
+  The same cell across rounds - one panel per round, each centred on the cell's centroid in
+  that round, with that round's genes labelled. Zoom is linked; positions are per round.
+requires: [entities.cell]
 params:
   mouse: {type: str}
-  match_id: {type: str}
-  rounds: {type: "list[str]", default: [], description: Rounds to show; empty shows every matched round.}
+  cell_id: {type: int, description: R1 label of the cell (the same id in every round).}
+  rounds: {type: "list[str]", default: [], description: Rounds to show; empty shows every round.}
   genes: {type: "list[str]", default: []}
   context_um: {type: float, default: 40.0}
 build:
@@ -26,10 +25,10 @@ build:
           - block: segmentation
             asset: mask
             round: "{round}"
-            select: "{entity.match.members[round].cell_id}"
+            select: "{cell_id}"
             preset: hcr.mask
         view:
-          center: "{entity.match.members[round].centroid}"
+          center: "{entity.cell.centroid[round]}"
           zoom_um: "{context_um}"
         link: {zoom: linked, orientation: linked, position: unlinked}
   - block: layout

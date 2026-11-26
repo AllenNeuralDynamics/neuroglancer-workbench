@@ -125,6 +125,19 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
     ),
     (lambda f: _set(f, f"{R}|build.1.var", 5), "must be a plain name"),
     (lambda f: _set(f, f"{R}|build.1.var", "entity"), "must be a plain name"),
+    # Grids, table coordinates, variable defaults and affine-only layer transforms.
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "nope"), "'nope' is not another image"),
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "seg2"), "'seg2' is not another image"),
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "meta"), "'meta' is not another image"),
+    (
+        lambda f: _set(f, f"{P}|tables.cells.coordinates.grid.asset", "meta"),
+        "tables.cells.coordinates.grid",
+    ),
+    (lambda f: _set(f, f"{P}|defaults", {"nope": "x"}), "defaults: ['nope'] not in variables"),
+    (
+        lambda f: _set(f, f"{P}|transforms.to_ref.kind", "displacement_field"),
+        "Neuroglancer layers only apply affine",
+    ),
 ]
 
 
@@ -186,6 +199,7 @@ def test_hcr_ctl_pack() -> None:
     """The shipped HCR pack loads; recipes waiting on unpublished inputs are pending."""
     pack = load_pack(REPO_PROJECTS / "hcr_ctl")
     ready = {r.id for r in pack.recipes.values() if r.status == "ready"}
-    assert ready == {"round_view", "review_round"}
+    assert ready == {"round_view", "review_round", "cell", "cell_passport", "cell_annotations"}
+    assert pack.project.assets["mask_l2"].grid.level == 2
     assert pack.resolve_preset("hcr.default")["color_by_wavelength"]["488"] == "#2E8B57"
     assert pack.resolve_preset("hcr.pipeline")["contrast"]["range"] == [90, 1200]

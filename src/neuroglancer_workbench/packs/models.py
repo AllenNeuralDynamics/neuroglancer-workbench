@@ -38,6 +38,21 @@ class DiscoverySpec(StrictModel):
     fields: list[str] = []
 
 
+class GridRef(StrictModel):
+    """Points at the voxel grid of another asset at a pyramid level.
+
+    Attributes
+    ----------
+    asset : str
+        An image or segmentation asset with OME-Zarr scale metadata.
+    level : int
+        Pyramid level whose voxel size applies.
+    """
+
+    asset: str
+    level: int = Field(default=0, ge=0)
+
+
 class AssetSpec(StrictModel):
     """A data location, as a template over discovery fields, variables and other assets.
 
@@ -50,7 +65,10 @@ class AssetSpec(StrictModel):
     format : str or None
         Storage format hint (``ome_zarr``, ``zarr``, ``json``, ...).
     voxel_size : dict[str, float] or None
-        Explicit voxel size per axis, for stores without OME metadata.
+        Explicit voxel size per axis, when it is the same for every dataset.
+    grid : GridRef or None
+        Take the voxel size from another asset's level instead (for stores without OME
+        metadata whose spacing varies by dataset).
     description : str or None
         Free text for people and agents.
     """
@@ -59,7 +77,26 @@ class AssetSpec(StrictModel):
     kind: AssetKind = "other"
     format: str | None = None
     voxel_size: dict[str, float] | None = None
+    grid: GridRef | None = None
     description: str | None = None
+
+    @model_validator(mode="after")
+    def _one_size_source(self) -> AssetSpec:
+        """Allow at most one of ``voxel_size`` and ``grid``.
+
+        Returns
+        -------
+        AssetSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If both are given.
+        """
+        if self.voxel_size and self.grid:
+            raise ValueError("give either voxel_size or grid, not both")
+        return self
 
 
 class LabelSpec(StrictModel):
@@ -142,6 +179,39 @@ class _Locatable(StrictModel):
         return self
 
 
+class TableCoordinates(StrictModel):
+    """How a table's coordinate columns map to space.
+
+    Attributes
+    ----------
+    units : str
+        ``voxel`` for array indices, otherwise a physical unit.
+    grid : GridRef or None
+        The grid voxel indices refer to; required for ``voxel`` units.
+    """
+
+    units: Literal["voxel", "nm", "um", "mm"]
+    grid: GridRef | None = None
+
+    @model_validator(mode="after")
+    def _voxel_needs_grid(self) -> TableCoordinates:
+        """Require a grid for voxel coordinates.
+
+        Returns
+        -------
+        TableCoordinates
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If ``units`` is ``voxel`` and no grid is given.
+        """
+        if self.units == "voxel" and not self.grid:
+            raise ValueError("voxel coordinates need a 'grid'")
+        return self
+
+
 class TableSpec(_Locatable):
     """A tabular input (cell features, matches, spots).
 
@@ -151,10 +221,13 @@ class TableSpec(_Locatable):
         File format of the table.
     columns : list[str]
         Columns the pack relies on; checked against the real table by the data-contract tier.
+    coordinates : TableCoordinates or None
+        Units and grid of the table's coordinate columns.
     """
 
     format: Literal["parquet", "csv"]
     columns: list[str] = []
+    coordinates: TableCoordinates | None = None
 
 
 class TransformSpec(_Locatable):
@@ -239,6 +312,9 @@ class ProjectSpec(StrictModel):
         GitHub handles of the scientists who maintain the pack.
     variables : list[str]
         Names templates may use besides discovery fields (e.g. ``round``, ``wavelength``).
+    defaults : dict[str, str]
+        Default values for variables, used when a recipe doesn't set them (e.g. a reference
+        wavelength for grid lookups).
     discovery : DiscoverySpec
         How datasets are enumerated.
     assets : dict[str, AssetSpec]
@@ -261,6 +337,7 @@ class ProjectSpec(StrictModel):
     description: str
     owners: list[str] = []
     variables: list[str] = []
+    defaults: dict[str, str] = {}
     discovery: DiscoverySpec
     assets: dict[str, AssetSpec] = {}
     labels: dict[str, LabelSpec] = {}

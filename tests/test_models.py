@@ -6,10 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from neuroglancer_workbench.packs.models import (
+    AssetSpec,
     CoordinatesSpec,
     EntitySpec,
     ParamSpec,
     ReviewFieldSpec,
+    TableCoordinates,
     TableSpec,
 )
 from neuroglancer_workbench.packs.templates import (
@@ -29,6 +31,12 @@ from neuroglancer_workbench.packs.templates import (
         (EntitySpec, {"key": ["a"], "centroid": ["x", "y", "z"]}, "need a 'table'"),
         (EntitySpec, {"key": ["a"], "members_of": "cell"}, "needs a 'member_key'"),
         (ReviewFieldSpec, {"type": "enum"}, "enum fields need 'values'"),
+        (
+            AssetSpec,
+            {"path": "p", "voxel_size": {"x": 1.0}, "grid": {"asset": "a"}},
+            "not both",
+        ),
+        (TableCoordinates, {"units": "voxel"}, "voxel coordinates need a 'grid'"),
     ],
 )
 def test_model_validators(model: type, data: dict, message: str) -> None:

@@ -22,7 +22,7 @@ agent that has the dataset context loaded, and a shared contract test kit makes 
 **Order of delivery:**
 1. **Engine + project packs + MCP server.** The first pack is multi-round HCR. It's used from VS Code Copilot or
    Claude Code while analysing data ("take me to this cell").
-2. **Multi-round HCR views.** The same cell or matched cell sets across R1…Rn. This is the distinguishing feature.
+2. **Multi-round HCR views.** The same cell, or a set of cells, across R1…Rn. This is the distinguishing feature.
 3. **Region-review annotations.** Scientists mark good and bad regions; agents help capture, export and act on them.
 4. **Light in-app agent.** A chat panel beside the viewer for people without a coding agent.
 5. **Meshing.** On-demand per-cell meshes, then batch meshes.
@@ -40,8 +40,8 @@ agent that has the dataset context loaded, and a shared contract test kit makes 
 | # | Who | Scenario | What they need |
 |---|---|---|---|
 | U1 | Analyst in VS Code with a coding agent | Working in a notebook on a cell table: *"Take me to cell 74330 in R3"*, *"show the top 10 Sst cells by spot count"* | A live viewer opens or updates in seconds, already styled; click-through lists for many cells |
-| U2 | Analyst | *"Show cell M-0192 across all five rounds"* | A **cell passport**: one panel per round, each centred on that round's cell, with that round's genes labelled |
-| U3 | Analyst | *"Annotate every co-registered cell across rounds, coloured by match quality"* | Matched-cell annotation layers in every round, linked by `match_id` |
+| U2 | Analyst | *"Show cell 74330 across all five rounds"* | A **cell passport**: one panel per round, each centred on that round's cell, with that round's genes labelled |
+| U3 | Analyst | *"Mark these cells in every round, coloured by ROI quality"* | Cell annotation layers in every round, linked by `cell_id` |
 | U4 | Scientist reviewing a volume | Browses the whole tissue and marks regions: *good alignment here*, *weak Vip expression there* | Fast labelled region marking, then an export that downstream code can use |
 | U5 | Anyone | *"Give me a link to send Ana"* | A short, stable share link; no multi-MB URLs |
 | U6 | Lab | Consistent views across people and papers | **Display presets**: channel colours, contrast and layer styles applied the same way every time |
@@ -70,37 +70,40 @@ projects/
     evals/*.yaml               # prompt → expected-state cases for this project
 ```
 
-**`project.yaml`: the data model a recipe can rely on**
+**`project.yaml`: the data model a recipe can rely on** (excerpt of the real `projects/hcr_ctl/project.yaml`)
 
 ```yaml
 id: hcr_ctl
-name: Cell Types & Learning — multi-round HCR
+variables: [round, wavelength]
+defaults: {wavelength: "405"}
 discovery:                     # how to enumerate datasets
   adapter: ophys_mfish_catalog # pluggable: catalog repo, S3 prefix listing, DocDB query, static list
-  key: mouse_id
+  key: mouse
+  fields: [rounds, derived_assets]
 assets:                        # where things live, as templates over discovery fields
   round_root: "s3://aind-open-data/{rounds[round]}"
-  fused_channel: "{round_root}/image_tile_fusing/fused/channel_{wavelength}.zarr"
-  mask: "{round_root}/cell_body_segmentation/segmentation_mask.zarr"
-  gene_map: {from: "{round_root}/processing_manifest.json", path: "gene_dict"}
-coordinates: {units: um, axes: [z, y, x], voxel_size_from: ome_zarr}
+  fused_channel: {path: "{round_root}/image_tile_fusing/fused/channel_{wavelength}.zarr", kind: image}
+  mask:                        # R1 labels, warped into this round by R2R
+    path: "{round_root}/cell_body_segmentation/segmentation_mask.zarr/0"
+    kind: segmentation
+    grid: {asset: fused_channel, level: 0}   # no OME metadata; spacing varies by round
+labels:
+  gene: {asset: processing_manifest, json_path: "gene_dict.{wavelength}.gene"}
 entities:
-  cell:
-    id: cell_id
-    label_layer: mask           # cell_id is the label value in this round's mask
-    centroid: {table: cell_features, cols: [x_um, y_um, z_um]}
-  match:                        # cross-round identity
-    table: round_matches
-    key: match_id
-    members: {round: round, id: cell_id, centroid: [x_um, y_um, z_um]}
+  cell: {key: [cell_id], table: cell_centroids, label_asset: mask, centroid: [z, y, x]}
 tables:
-  cell_features: {path: "...", format: parquet, keys: [round, cell_id]}
-  round_matches: {path: "...", format: parquet}
+  cell_centroids:
+    path: "{round_root}/image_spot_spectral_unmixing/unmixed_cell_by_gene.csv"
+    format: csv
+    coordinates: {units: voxel, grid: {asset: fused_channel, level: 0}}
+  roi_quality:                 # a Code Ocean data asset; a dot is a literal key
+    path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_roi_quality_proba.parquet"
+    format: parquet
 transforms:
-  round_to_reference: {path: "...", kind: affine}   # or: displacement_field → overlay via resampled volumes only
+  r1_to_round: {pending: true, kind: affine+displacement_field, reference: R1}   # documented, not renderable
 ```
 
-> The paths above are illustrative. The pack's job is to make them true, and its contract tests prove they are.
+> Every path and column above was checked against real assets, and the pack's contract tests keep them true.
 
 **View recipes** are declarative compositions of core building blocks, with typed parameters. The parameters become the
 tool schema the agent sees.
@@ -108,13 +111,12 @@ tool schema the agent sees.
 ```yaml
 # recipes/cell_passport.yaml
 id: cell_passport
-description: One panel per round, each centred on that round's member of a cross-round match.
-status: pending                 # waits on the published match table
-requires: [entities.match]
+description: The same cell across rounds - one panel per round, centred on the cell in that round.
+requires: [entities.cell]
 params:
   mouse: {type: str}
-  match_id: {type: str}
-  rounds: {type: "list[str]", default: []}   # empty = every matched round
+  cell_id: {type: int}
+  rounds: {type: "list[str]", default: []}   # empty = every round
   genes: {type: "list[str]", default: []}
 build:
   - block: for_each
@@ -125,8 +127,8 @@ build:
         title: "{round}"
         layers:
           - {block: image_channels, asset: fused_channel, round: "{round}", genes: "{genes}", preset: hcr.default}
-          - {block: segmentation, asset: mask, round: "{round}", select: "{entity.match.members[round].cell_id}"}
-        view: {center: "{entity.match.members[round].centroid}"}
+          - {block: segmentation, asset: mask, round: "{round}", select: "{cell_id}", preset: hcr.mask}
+        view: {center: "{entity.cell.centroid[round]}"}
         link: {zoom: linked, orientation: linked, position: unlinked}
   - {block: layout, type: grid, max_cols: 3}
 ```
@@ -134,10 +136,10 @@ build:
 - **Building blocks** (core, project-agnostic): every step is `{block: <name>, ...arguments}`.
   - Blocks: `image_channels`, `segmentation`, `annotations_from_table`, `view`, `panel`, `layout`, `for_each` and
     `review_layer`.
-  - Layer blocks take an optional `transform`. A registered overlay is a `for_each` over rounds with
-    `transform: round_to_reference`.
+  - Layer blocks take an optional `transform`, which must be affine (a Neuroglancer limit the validator enforces).
 - **Templates:** `{param}`, `{loop_var}` and `{entity.<name>…}`. An index written as a bare name, like
-  `{rounds[round]}`, is looked up by the *value* of that variable.
+  `{rounds[round]}`, is looked up by the *value* of that variable; a dot (`{derived_assets.roi_classifier_3d}`) is a
+  literal key.
 - **Escape to Python** (`recipes/*.py` with a typed signature, planned) for anything a declarative recipe can't
   express.
 - **Runtime surface:** every recipe is exposed through MCP and the SDK by `list_recipes(project)` and
@@ -172,7 +174,7 @@ flowchart LR
 |---|---|---|
 | 1 · Schema | Offline, every commit | `project.yaml`, presets, recipes and review schemas validate; parameters typed; preset inheritance resolves; templates reference known fields |
 | 2 · Render | Offline, every commit | Each recipe renders from `fixtures/` with its example params; output validates against Neuroglancer `viewer_state`; **golden snapshots** of state JSON; semantic assertions (panel count, centred within tolerance, colours, selected segments) |
-| 3 · Data contract | Network, nightly or on demand (`-m network`) | Asset templates resolve to existing S3 objects; zarr metadata matches the fixtures (drift detection); tables have declared columns; sampled `cell_id`s exist in masks; match-table members point at real cells |
+| 3 · Data contract | Network, nightly or on demand (`-m network`) | Asset templates resolve to existing S3 objects; zarr metadata matches the fixtures (drift detection); tables have declared columns; sampled `cell_id`s exist in masks and their centroids land inside their own labels |
 | 4 · Agent evals | On demand | The pack's `evals/*.yaml` run through the eval harness (§6) |
 
 Adding a project = pack + fixtures + passing tiers 1–3. That's the definition of "integrated".
@@ -215,50 +217,43 @@ cell_focus:
 
 ### 3.2 Multi-round views (U2, U3) — the headline feature
 
-HCR rounds image the same tissue in separate sessions with different genes. Each round has its own fused volume,
-mask and cell ids. 2.0 makes "the same cell across rounds" a first-class object.
+HCR rounds image the same tissue in separate sessions with different genes. Each round has its own fused volume and
+its own space. 2.0 makes "the same cell across rounds" a first-class object.
 
-**The input contract: a cross-round match table** (per-round centroids are available). Long format, Parquet or CSV,
-provided by our registration work:
-
-| match_id | round | cell_id | x_um | y_um | z_um | score |
-|---|---|---|---|---|---|---|
-| M-0192 | R1 | 74330 | 1520.4 | 880.1 | 210.0 | 0.93 |
-| M-0192 | R2 | 70118 | 1498.7 | 902.6 | 205.2 | 0.88 |
-| … | R5 | … | … | … | … | … |
-
-- `match_id` is the cross-round identity. `cell_id` is the label value in *that round's* mask.
-- Centroids are in *that round's* physical space.
-- `score` is optional and is used for colouring and filtering.
+**Cross-round identity is already in the data** (verified 2026-11-25; details in `projects/hcr_ctl/CONTEXT.md`):
+- **One segmentation.** Cells are segmented once, in R1. Round-to-round registration warps R1's masks into every
+  other round (level 0 and level 2), so **a `cell_id` names the same cell in every round**. No separate match table
+  is needed.
+- **Per-round centroids.** Each round's `unmixed_cell_by_gene.csv` holds the cell centroid in that round's level-0
+  voxels (`z, y, x`).
+- **Quality.** The ROI-label asset adds per-cell quality (`p_good`, `p_merged`, …) keyed by the same id.
 
 **Two display modes:**
 
-1. **Cell passport** (needs no transforms; works with a match table alone). One Neuroglancer viewer with a row or grid
-   layout of **one panel per round**. Each panel:
+1. **Cell passport** (recipe `cell_passport`, ready). One Neuroglancer viewer with a row or grid layout of **one panel
+   per round**. Each panel:
    - shows only that round's layers;
    - has its own **unlinked position** centred on that round's centroid, with linked zoom and orientation;
-   - shows the matched segment highlighted (`segments: [cell_id]`) and that round's genes labelled.
+   - shows the cell highlighted (`segments: [cell_id]`) and that round's genes labelled.
 
-   It's a single shareable link. A "next / previous match" action steps through a list.
+   It's a single shareable link. A "next / previous cell" action steps through a list.
 
    ```
    ┌──── R1: Sst, Vip, Pvalb ─┬──── R2: Lamp5, Cck … ───┬── … ──┬──── R5 ────┐
-   │  ● cell 74330            │  ● cell 70118           │       │  ● cell …  │
+   │  ● cell 74330            │  ● cell 74330           │       │  ● cell …  │
    └──────────────────────────┴─────────────────────────┴───────┴────────────┘
-          zoom linked · position per round (unlinked) · segment highlighted per round
+          zoom linked · position per round (unlinked) · same cell id in every round
    ```
 
-2. **Registered overlay** (per-round → reference transforms will be published). All rounds are overlaid in reference
-   space: one camera, every gene for a cell in one place. This is good for checking registration quality.
-   - **Caveat:** a Neuroglancer layer-source transform is **affine only**. If the published transforms are affine, the
-     overlay is a pure view recipe. If they include a non-rigid (deformable) component, either show the affine part
-     with a warning, or overlay resampled per-round volumes written by a capsule.
-   - The transform `kind` lives in `project.yaml`; the overlay recipe refuses to run on a mismatch.
+2. **Registered overlay: not renderable from published data.** The R2R transforms are affine + deformable, composed
+   into a displacement field kept in the capsule's results. Neuroglancer layers only apply affine transforms, and the
+   validator rejects a recipe that tries. An all-rounds overlay needs **warped images** written by a capsule (the R2R
+   capsule already warps masks); revisit if those are published.
 
-**Cross-round annotations (U3).** For a match table (or a filtered subset), each round gets one annotation layer: a
-point per matched cell at that round's centroid. Each point carries properties (`match_id`, `score`, `n_rounds_matched`)
-and is coloured by score or by any table column. Selecting a `match_id` in one round highlights it in the others.
-Unmatched cells can be shown as a separate layer: a quick visual QC of the matching itself.
+**Cross-round annotations (U3, recipe `cell_annotations`).** Each round gets one point layer: cells at their
+centroids in that round, either all cells with spots or a chosen list, carrying `cell_id` (and later quality) as
+properties. Selecting a cell in one round can highlight it in the others, and cells missing from a round show the
+coverage of the registration.
 
 **Why this is distinctive:** generic Neuroglancer agents (Appendix B) have no concept of rounds, per-round identity or
 per-round gene maps. For the multi-round HCR programme it's the view people actually need, and it's tedious to build
@@ -313,7 +308,7 @@ flowchart LR
 
 ### 3.4 "Take me there" from a coding agent (U1)
 
-In VS Code, the analyst's coding agent calls MCP tools such as `show_cell`, `show_cells` and `show_match`. A **live
+In VS Code, the analyst's coding agent calls MCP tools such as `show_cell`, `show_cells` and `show_passport`. A **live
 viewer** (VS Code Simple Browser or a browser tab) updates in place: no new tab, no reload.
 
 - **Many cells:** a click-through list in the viewer. Rows are table references, so no rows go through the model.
@@ -353,7 +348,7 @@ flowchart TB
     PK[pack loader + registry<br/>discovery adapters · asset templates<br/>entity model · validation]
     REC[recipe engine<br/>building blocks · presets · typed params]
     ST[state<br/>typed ops · versions · undo]
-    TB[tables<br/>DuckDB over Parquet/CSV/S3<br/>cell, spot, match tables]
+    TB[tables<br/>DuckDB over Parquet/CSV/S3<br/>cell, spot, quality tables]
     AN[annotations<br/>review schemas · export · spatial joins]
     SS[(session store<br/>SQLite + files)]
   end
@@ -383,7 +378,7 @@ flowchart TB
 | **Neuroglancer's own Python server** as the live viewer (embed, not a custom web app) | Incremental state transactions, change callbacks for user edits, key bindings, status messages and screenshots, all Apache-2.0 and maintained by Google. No custom web app or Node relay to own. |
 | **Server-side, versioned state** in the session store | Undo, reproducibility, multi-user hosting later, and region reviews that outlive a browser tab. |
 | **Links as a first-class output** | Works everywhere (Code Ocean, email, papers). State JSON is stored on S3 and linked by pointer, so URLs stay short; v1's pointer expansion is reused. |
-| **DuckDB** for tables | Reads Parquet/CSV locally or on S3 and runs SQL, which models write well; no `eval`; handles cell, spot and match tables at our sizes. |
+| **DuckDB** for tables | Reads Parquet/CSV locally or on S3 and runs SQL, which models write well; no `eval`; handles cell, spot and quality tables at our sizes. |
 | **Typed ops + escape hatch** | Recipes and the agent emit `SetView`, `SetLayer`, `AddLayer`, `Annotate…`. A raw JSON Patch op covers the long tail. All of it is validated against Neuroglancer's `viewer_state`. |
 | **One op contract, three adapters** | MCP, SDK and in-app agent call the same core functions with the same schemas, generated from Python type hints. |
 | **Pydantic AI for the in-app agent** (phase 4) | Thin; any provider through a config string (needed for the eval); typed tools; MCP toolsets; streaming. |
@@ -397,7 +392,7 @@ flowchart TB
 | Viewer | `open_viewer`, `get_view`, `screenshot`, `share_link` | `get_view` returns a compact summary: layers, rounds shown, position, selection, active review |
 | Projects | `list_projects`, `describe_project`, `list_datasets`, `describe_dataset` | From the pack: datasets (e.g. mice), rounds, genes per channel, masks, tables, derived assets |
 | Recipes | `list_recipes`, `run_recipe` | Typed parameters from the recipe definition; frequently used recipes can be promoted to named tools |
-| Show | `show_cell`, `show_cells`, `show_match`, `show_matches` | Thin aliases over the pack's standard recipes; `show_cells` takes ids **or a table reference + filter** |
+| Show | `show_cell`, `show_cells`, `show_passport` | Thin aliases over the pack's standard recipes; `show_cells` takes ids **or a table reference + filter** |
 | Display | `apply_preset`, `set_display`, `apply_ops` | `apply_ops` is the batch/escape hatch |
 | Tables | `register_table`, `query` | `query` returns schema + ≤20 preview rows + a table reference |
 | Review | `start_review`, `label_regions`, `review_summary`, `export_review`, `cells_in_regions` | Schema-driven |
@@ -416,7 +411,7 @@ Run from phase 1, on the MCP surface first.
   - A Pydantic AI agent connects to the MCP server as a toolset, so any model can drive the *same* tools a coding agent
     uses.
   - Cases are YAML: fixtures (mouse, round, tables), turns and **deterministic state assertions**. Examples: "3 panels,
-    each centred within 2 µm of that round's centroid"; "segment 70118 selected in R2"; "Sst layer uses the 594 colour
+    each centred within 2 µm of that round's centroid"; "segment 74330 selected in every panel"; "Sst layer uses the 594 colour
     and preset contrast"; "export has 4 rows with voxel bounds".
   - An LLM judge is used only for prose.
 - **Case set (seed ~40, grow from real use):**
@@ -450,7 +445,7 @@ Run from phase 1, on the MCP surface first.
 | **0 · Foundations** (spikes, ~days) | Check: multi-panel layouts with unlinked positions; local annotation properties; live viewer from a Code Ocean cloud workstation (port forwarding) vs links only; transform format (affine vs deformable) | Each spike gives a short note and a go/no-go |
 | **1 · Engine + packs + MCP** | `core`: pack loader, recipe engine + building blocks, state, link renderer, live viewer, tables. **Pack system + contract test kit + `ngw project init/inspect/preview/test`.** `hcr_ctl` pack (presets seeded from pipeline JSONs; `round_view`, `cell`, `cells`). MCP tools for projects, recipes, show, display and tables; SDK; eval v0 | U1, U5 and U6 work from VS Code Copilot; `hcr_ctl` passes tiers 1–3; eval baseline recorded |
 | **1b · Second pack** (generality check) | A small second pack for a different AIND project or modality, written by a scientist with the authoring workflow | Built with **no engine changes**, or the needed engine changes are generic building blocks |
-| **2 · Multi-round** | Match-table entity + validator; `cell_passport`, `match_annotations`, `registered_overlay` recipes in `hcr_ctl` | U2 and U3 on a real mouse with a real match table |
+| **2 · Multi-round** | Render `cell_passport` and `cell_annotations` (recipes already validated); per-round centroid lookup; ROI-quality colouring via `co-asset://`; optional overlay if warped images are published | U2 and U3 on a real mouse |
 | **3 · Region review** | Review schemas, labelling key bindings, agent labelling, export (µm + voxel bounds), `cells_in_regions`, S3 persistence; optional guided sweep | A reviewer marks a volume and the export drives a downstream filter |
 | **4 · Light in-app agent** | Chat panel beside the live viewer; Pydantic AI over the same tools; model picked by the eval | A non-coding user can do U1–U5 |
 | **5 · Meshes** | Per-cell on-demand meshes; batch meshing capsule | U7 |
@@ -487,18 +482,20 @@ verification. No code is copied.
 ## 9. Decisions and open questions
 
 **Settled (2026-11-25):**
-- Per-round centroids exist for matched cells.
-- Per-round → reference transforms can be published.
-- Segmentation masks were reported as multiscale. **However,** the rounds checked (800792 R2, 839909 R1) have
-  single-scale `segmentation_mask.zarr` (no OME metadata) and `segmentation_mask_orig_res.zarr`. Reconcile where the
-  multiscale masks live (tracked in the phase-1 issue).
+- **Masks:** level 0 (`segmentation_mask.zarr`) and level 2 (`segmentation_mask_orig_res.zarr`) are saved as two
+  separate stores, each on the fused grid at that level. Voxel sizes vary by mouse and round, so the pack reads them
+  from the fused channel.
+- **Identity:** cell ids are R1 labels propagated to every round by R2R, and per-round centroids are in each round's
+  cell-by-gene table.
+- **Transforms:** R2R is affine + deformable (a displacement field), so overlays need warped images, not layer
+  transforms.
 - MCP first; a light in-app agent later.
 - Project packs are core architecture.
 
 **Still open (none block phase 1):**
-1. **Transform format:** affine only, or affine + deformable? This decides whether the overlay is a pure view recipe
-   (§3.2). Needed by phase 2.
-2. **Match-table location** and a sample file for `hcr_ctl` fixtures. Needed by phase 2.
+1. **Warped images for an overlay view:** worth publishing from the R2R capsule? Phase 2 at the earliest.
+2. **Reading `co-asset://` tables** (ROI-label quality and features) needs Code Ocean credentials. Fine for local
+   and MCP use; a hosted app needs a service token.
 3. **Review storage:** S3 prefix per mouse vs a derived data asset; per-reviewer layers vs shared. Needed by phase 3.
 4. **Where people run it:** local VS Code, Code Ocean cloud workstations or both? Phase 0 spike; links work everywhere
    regardless.

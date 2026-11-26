@@ -497,6 +497,11 @@ def _check_project(p: ProjectSpec) -> list[str]:
         if asset.voxel_size and set(asset.voxel_size) - set(p.coordinates.axes):
             issues.append(f"project.yaml: assets.{name}.voxel_size: axes not in coordinates.axes")
     issues += [f"project.yaml: assets.{n}.path: refers back to itself" for n in _asset_cycles(deps)]
+    issues += _check_grids(p)
+    if set(p.defaults) - set(p.variables):
+        issues.append(
+            f"project.yaml: defaults: {sorted(set(p.defaults) - set(p.variables))} not in variables"
+        )
     for name, label in p.labels.items():
         asset = p.assets.get(label.asset)
         if asset is None or asset.kind != "json":
@@ -515,6 +520,35 @@ def _check_project(p: ProjectSpec) -> list[str]:
             issues += _check_template(f"project.yaml: {name}.path", item.path, allowed, variables)
     for name, entity in p.entities.items():
         issues += _check_entity(name, entity, p)
+    return issues
+
+
+def _check_grids(p: ProjectSpec) -> list[str]:
+    """Check that grid references point at another image or segmentation asset.
+
+    Parameters
+    ----------
+    p : ProjectSpec
+        The parsed project.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    refs = [(f"assets.{n}.grid", a.grid, n) for n, a in p.assets.items() if a.grid]
+    refs += [
+        (f"tables.{n}.coordinates.grid", t.coordinates.grid, None)
+        for n, t in p.tables.items()
+        if t.coordinates and t.coordinates.grid
+    ]
+    issues = []
+    for where, grid, owner in refs:
+        target = p.assets.get(grid.asset)
+        if target is None or target.kind not in ("image", "segmentation") or grid.asset == owner:
+            issues.append(
+                f"project.yaml: {where}: '{grid.asset}' is not another image or segmentation asset"
+            )
     return issues
 
 
@@ -795,6 +829,9 @@ def _check_ref(
     if kind == "preset" and preset_kind and pack.get_preset(name).kind != preset_kind:
         actual = pack.get_preset(name).kind
         return [f"{where}: preset '{name}' has kind '{actual}'; this block needs '{preset_kind}'"]
+    if kind == "transform" and pack.project.transforms[name].kind != "affine":
+        actual = pack.project.transforms[name].kind
+        return [f"{where}: transform '{name}' is {actual}; Neuroglancer layers only apply affine"]
     pending = kind in ("table", "transform") and _is_pending(f"{kind}s", name, pack.project)
     if pending and recipe.status == "ready":
         return [f"{where}: uses pending {kind}s.{name}; set 'status: pending'"]

@@ -7,6 +7,8 @@ your agent at this file and at the pack's `CONTEXT.md`.
 
 1. **Facts, not guesses.** Every path, axis, voxel size and column in a pack must be checked against a real
    dataset. Record what you checked, and when, in `CONTEXT.md`. (`ngw project inspect` will automate this.)
+   Verify coordinates by sampling the data: a centroid should land inside its own label in the mask.
+   Column names alone aren't enough. In the HCR data, `*_centroid` columns look right but don't index the masks.
 2. **Resolve through discovery.** Asset paths are templates over a discovery record (e.g. the dataset catalog), so
    they never hard-code dataset names.
 3. **Mark what isn't published yet.** A table or transform without a location gets `pending: true`. Recipes that
@@ -37,17 +39,19 @@ Then open a PR and ask a project scientist to review it.
 | `schema_version` | `"0.1"` |
 | `id`, `name`, `description`, `owners` | Identity; `id` is a lowercase slug and the directory name |
 | `variables` | Names templates may use besides discovery fields (e.g. `round`, `wavelength`) |
+| `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
 | `discovery` | `adapter` (how datasets are enumerated), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use) |
-| `assets` | Name → `{path, kind, format, voxel_size, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other` |
+| `assets` | Name → `{path, kind, format, voxel_size or grid, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other`. Use `grid: {asset, level}` when a store has no OME metadata and its spacing varies by dataset ("same grid as level N of that asset") |
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
 | `coordinates` | `units`, `axes`, and `voxel_size` or `voxel_size_from: ome_zarr` |
 | `entities` | Addressable objects: `key`, `table`, `label_asset` (label value = id), `centroid` columns; group entities add `members_of`, `member_key` |
-| `tables` | `{path or pending, format, columns, description}` |
-| `transforms` | `{path or pending, kind, reference, description}`; Neuroglancer can only apply `affine` |
+| `tables` | `{path or pending, format, columns, coordinates, description}`. `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets |
+| `transforms` | `{path or pending, kind, reference, description}`. Layer blocks may only use `affine` transforms; others are documented, not rendered |
 
-**Templates:** paths use `{name}` fields that refer to variables, discovery fields or other assets. An index
-written as a bare name is looked up by that variable's value: `{rounds[round]}` means "the `rounds` entry for the
-current `round`".
+**Templates:** paths use `{name}` fields that refer to variables, discovery fields or other assets.
+- **Bare-name index:** looked up by that variable's value. `{rounds[round]}` means "the `rounds` entry for the
+  current `round`".
+- **Dot:** a literal key. `{derived_assets.roi_classifier_3d}` means "the `roi_classifier_3d` entry".
 
 ### `presets/<id>.yaml`
 
