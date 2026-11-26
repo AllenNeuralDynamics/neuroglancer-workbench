@@ -668,6 +668,22 @@ def test_block_errors(ctx: RenderContext) -> None:
     assert any("color_by" in w for w in ctx.warnings)
 
 
+def test_missing_filter_values_warn(ctx: RenderContext) -> None:
+    """Each filter column's missing values are reported on their own, not blamed on others."""
+    step = {
+        "block": "annotations_from_table",
+        "table": "cells",
+        "name": "p",
+        "centroid": ["z", "y", "x"],
+        "filter": {"tag": "zz", "cell_id": [1, 2, 3], "n": []},
+    }
+    run_steps([step], ctx, Builder())
+    assert [w for w in ctx.warnings if "not in table" in w] == [
+        "p: tag ['zz'] not in table 'cells'",
+        "p: cell_id [3] not in table 'cells'",
+    ]
+
+
 def test_contrast_without_fallback(ctx: RenderContext) -> None:
     """A percentile window that can't be computed fails when there's no fallback."""
     preset = ctx.pack.presets["eng.image"]

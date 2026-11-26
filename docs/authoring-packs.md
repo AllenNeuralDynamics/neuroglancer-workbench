@@ -153,7 +153,8 @@ cases:
   - the resulting view: `recipe`, `layers` (`contains`, `not_contains`, `visible`, `hidden`; regexes), `segments`,
     `panels`, `annotations`, `centered_on`;
   - the review: `review` (`regions`, `labels`, `matching`), `exported`;
-  - the answer: `answer` (`contains`, `contains_any`, `not_contains`, `asks`).
+  - the answer: `answer` (`contains`, `contains_any`, `matches` (regexes), `not_contains`, `asks`). Prefer
+    `matches` for numbers and ids: `contains: ["2"]` would also match "R2".
 - **Write checks on outcomes, not paths.** A model may call `describe_project` first or pass a different but valid
   parameter; check the view it ends with. Keep `max_tool_calls` generous, since it is a budget, not the ideal.
 

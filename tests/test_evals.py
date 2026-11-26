@@ -301,6 +301,8 @@ def test_reports(tmp_path: Path) -> None:
     jsonl, report = write_results(results, tmp_path / "out")
     assert read_results(jsonl) == results and report.read_text(encoding="utf-8") == text
     assert _percentile([5.0], 95) == 5.0
+    assert _percentile([1.0, 2.0], 50) == 1.0
+    assert _percentile([float(i) for i in range(1, 21)], 95) == 19.0
     assert "## Failures" not in report_markdown(results[:1])
 
 
@@ -384,6 +386,7 @@ def cell_outcome(tmp_path: Path) -> Outcome:
         ({"exported": True}, "no CSV"),
         ({"answer": {"contains": ["R3"]}}, "doesn't mention 'R3'"),
         ({"answer": {"contains_any": ["R3", "R4"]}}, "none of"),
+        ({"answer": {"matches": [r"\bR3\b"]}}, "doesn't match"),
         ({"answer": {"not_contains": ["cell"]}}, "mentions 'cell'"),
         ({"answer": {"asks": True}}, "doesn't ask"),
         ({"bogus": 1}, "unknown check 'bogus'"),
@@ -449,6 +452,15 @@ def test_review_checks(tmp_path: Path) -> None:
         "review: 1 regions labelled {'alignment': 'bad'}, not 2",
         "annotations: R2 review has 2 annotations, not 1",
     ]
+
+
+def test_linked_panels_count(tmp_path: Path) -> None:
+    """Panels that share one position still count as panels."""
+    wb = _workbench(tmp_path)
+    panel = {"type": "viewer", "layers": [], "layout": "xy"}
+    state = {"layers": [], "layout": {"type": "row", "children": [panel, panel]}}
+    wb.open_link("https://ng/#!" + json.dumps(state))
+    assert run_checks([{"panels": 2}], Outcome(wb, "hcr_ctl")) == []
 
 
 # --- models --------------------------------------------------------------------------------

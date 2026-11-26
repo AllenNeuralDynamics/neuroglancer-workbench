@@ -375,9 +375,26 @@ def panels(spec: int, o: Outcome) -> list[str]:
     list[str]
         Failures.
     """
-    layout = o.state().get("layout")
-    count = len(_panel_positions({"layout": layout})) if isinstance(layout, dict) else 1
-    return [] if count == spec else [f"{count} panels, not {spec}"]
+
+    def count(node: Any) -> int:  # noqa: ANN401
+        """Count the viewer panels in a layout tree.
+
+        Parameters
+        ----------
+        node : Any
+            Layout node.
+
+        Returns
+        -------
+        int
+            Panels.
+        """
+        if isinstance(node, dict) and node.get("type") in ("row", "column"):
+            return sum(count(child) for child in node.get("children", []))
+        return 1
+
+    found = count(o.state().get("layout"))
+    return [] if found == spec else [f"{found} panels, not {spec}"]
 
 
 def centered_on(spec: dict[str, Any], o: Outcome) -> list[str]:
@@ -508,8 +525,9 @@ def answer(spec: dict[str, Any], o: Outcome) -> list[str]:
     Parameters
     ----------
     spec : dict
-        ``contains`` (all), ``contains_any``, ``not_contains`` and ``asks`` (asks the user
-        for something: a question mark, or "please tell me", "I need", "which mouse", ...).
+        ``contains`` (all), ``contains_any``, ``matches`` (regexes, all), ``not_contains``
+        and ``asks`` (asks the user for something: a question mark, or "please tell me",
+        "I need", "which mouse", ...).
     o : Outcome
         Run outcome.
 
@@ -525,6 +543,9 @@ def answer(spec: dict[str, Any], o: Outcome) -> list[str]:
     options = spec.get("contains_any", [])
     if options and not any(str(w).lower() in text for w in options):
         out.append(f"answer mentions none of {options}")
+    for pattern in spec.get("matches", []):
+        if not re.search(pattern, o.answer, re.I):
+            out.append(f"answer doesn't match {pattern!r}")
     for word in spec.get("not_contains", []):
         if str(word).lower() in text:
             out.append(f"answer mentions {word!r}")

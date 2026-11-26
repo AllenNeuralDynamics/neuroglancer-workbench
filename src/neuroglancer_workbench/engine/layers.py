@@ -549,7 +549,8 @@ def annotations_from_table(
     filters = ctx.render(args.get("filter") or {})
     rows = ctx.table_rows(table, filters)
     for column, wanted in filters.items():
-        found = {row.get(column) for row in rows}
+        # Against this column's filter alone, so another column's miss isn't blamed on it.
+        found = {row.get(column) for row in ctx.table_rows(table, {column: wanted})}
         missing = [
             v for v in (wanted if isinstance(wanted, list) else [wanted]) if str(v) not in found
         ]
