@@ -115,7 +115,11 @@ Region review lets you sweep a volume and record judgements as data. For example
   - Text fields can also be typed in the annotation's description as `gene: Vip`; other text goes to `note`.
 - **Progress:** the status line shows how many regions are labelled.
 - **Saving:** every change is saved to `~/.neuroglancer-workbench/reviews/<project>/<review>.review.json`
-  (`NGW_REVIEW_DIR` to change it). Starting the same review again resumes it.
+  (`NGW_REVIEW_DIR` to change it).
+  - A review is identified by what is reviewed (e.g. mouse and round), the schema and the reviewer. Starting it
+    again resumes it, even with other channels shown.
+  - Labels are saved by name, so later schema changes don't shift them.
+  - Showing another view, opening a link or undoing ends the review; `start_review` resumes it.
 - **Export:** `export_review` writes one row per region. Each row has the labels, µm bounds, and zarr `start`/`stop`
   slices on each grid the schema lists (for `hcr_ctl`, fused level 0 and level 2), plus a JSON file with the
   review's parameters and a link to the view.

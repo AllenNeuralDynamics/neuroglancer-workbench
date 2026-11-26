@@ -18,7 +18,7 @@ import numpy as np
 
 from neuroglancer_workbench.packs.models import ReviewSchemaSpec
 
-from .regions import Region, ReviewError, read_regions
+from .regions import Region, ReviewError, read_regions, write_labels
 
 REVIEW_DIR_ENV = "NGW_REVIEW_DIR"
 REVIEWER_ENV = "NGW_REVIEWER"
@@ -99,6 +99,9 @@ class Review:
     variables : dict[str, Any]
         Render variables of the review layer (dataset key, round, ...), for table and grid
         lookups.
+    identity : dict[str, Any]
+        What is being reviewed (e.g. ``{"mouse": "800792", "round": "R2"}``): the dataset key
+        and project variables, but not display choices such as genes.
     grids : dict[str, dict[str, float]]
         Grid name -> voxel size (µm per axis), for voxel bounds in exports.
     first_seen : dict[str, str]
@@ -113,6 +116,7 @@ class Review:
     reviewer: str
     directory: Path
     variables: dict[str, Any] = field(default_factory=dict)
+    identity: dict[str, Any] = field(default_factory=dict)
     grids: dict[str, dict[str, float]] = field(default_factory=dict)
     first_seen: dict[str, str] = field(default_factory=dict)
     _saved: Any = field(default=None, repr=False)
@@ -120,19 +124,14 @@ class Review:
 
     @property
     def id(self) -> str:
-        """Stable id from the recipe, its parameters, the schema and the reviewer.
+        """Stable id from what is reviewed, the schema and the reviewer.
 
         Returns
         -------
         str
             File-name-safe id.
         """
-        parts = [self.recipe]
-        for key in sorted(self.params):
-            value = self.params[key]
-            if value not in (None, [], ""):
-                text = ",".join(map(str, value)) if isinstance(value, list) else str(value)
-                parts.append(f"{key}-{text}")
+        parts = [f"{key}-{self.identity[key]}" for key in sorted(self.identity)]
         return _slug("_".join([*parts, self.schema.id, self.reviewer]))
 
     def path(self, suffix: str) -> Path:
@@ -194,24 +193,44 @@ class Review:
 
     # --- persistence --------------------------------------------------------------------
 
-    def load(self) -> list[dict[str, Any]]:
-        """Read saved annotations (to resume a review).
+    def restore(self, layer: dict[str, Any]) -> int:
+        """Put saved regions into a review layer (to resume a review).
+
+        Labels are saved decoded and re-encoded here against the current schema, so adding,
+        removing or reordering schema fields doesn't shift saved labels; fields no longer in
+        the schema are dropped.
+
+        Parameters
+        ----------
+        layer : dict
+            Review layer JSON, changed in place.
 
         Returns
         -------
-        list[dict]
-            Annotation JSON; empty for a new review.
+        int
+            Regions restored.
         """
         path = self.path("review.json")
         if not path.is_file():
-            return []
+            return 0
         saved = json.loads(path.read_text(encoding="utf-8"))
         self.first_seen.update(saved.get("first_seen", {}))
-        self._saved = saved["annotations"]
-        return saved["annotations"]
+        annotations = []
+        for annotation in saved["annotations"]:
+            labels = saved.get("labels", {}).get(str(annotation["id"]), {})
+            fresh = {k: v for k, v in annotation.items() if k not in ("props", "description")}
+            write_labels(
+                fresh,
+                layer,
+                self.schema,
+                {k: v for k, v in labels.items() if k in self.schema.fields},
+            )
+            annotations.append(fresh)
+        layer["annotations"] = annotations
+        return len(annotations)
 
     def save(self, state: dict[str, Any]) -> bool:
-        """Save the annotations if they changed since the last save.
+        """Save the regions and their decoded labels if they changed since the last save.
 
         Parameters
         ----------
@@ -223,7 +242,8 @@ class Review:
         bool
             Whether anything was written.
         """
-        annotations = self.layer_json(state).get("annotations", [])
+        layer = self.layer_json(state)
+        annotations = layer.get("annotations", [])
         with self._lock:
             if annotations == self._saved:
                 return False
@@ -235,6 +255,7 @@ class Review:
                 "review": self.metadata(),
                 "saved": now,
                 "first_seen": {k: v for k, v in self.first_seen.items() if k in ids},
+                "labels": {r.id: r.labels for r in read_regions(layer, self.schema)},
                 "annotations": annotations,
             }
             path = self.path("review.json")
@@ -251,11 +272,12 @@ class Review:
         Returns
         -------
         dict
-            Project, recipe, parameters, schema, layer, reviewer and grids.
+            Project, what is reviewed, recipe, parameters, schema, layer, reviewer and grids.
         """
         return {
             "id": self.id,
             "project": self.project,
+            "identity": self.identity,
             "recipe": self.recipe,
             "params": self.params,
             "schema": self.schema.id,

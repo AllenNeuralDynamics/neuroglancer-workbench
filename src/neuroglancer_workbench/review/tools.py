@@ -119,6 +119,8 @@ class ReviewTools:
             raise ReviewError(f"recipe '{recipe}' has no review layer")
         info = view.reviews[0]
         schema = pack.reviews[info["schema"]]
+        variables = info["variables"]
+        what = set(pack.project.variables) | {pack.project.discovery.key}
         review = Review(
             project,
             recipe,
@@ -127,13 +129,12 @@ class ReviewTools:
             info["layer"],
             reviewer or default_reviewer(),
             self.review_dir,
-            variables=info["variables"],
+            variables=variables,
+            identity={k: variables[k] for k in sorted(what) if k in view.ran_with["params"]},
         )
         warnings: list[str] = []
         review.grids = self._grids(pack, review, warnings)
-        saved = review.load()
-        layer = review.layer_json(view.state)
-        layer["annotations"] = copy.deepcopy(saved)
+        resumed = review.restore(review.layer_json(view.state))
         # Select the review layer so Ctrl+click draws with its tool straight away.
         view.state["selectedLayer"] = {"layer": review.layer, "visible": True}
         regions = review.regions(view.state)
@@ -141,8 +142,8 @@ class ReviewTools:
             extra = len(view.state.get("dimensions", {})) - 3
             view.state["position"] = [*map(float, regions[-1].center), *([0.5] * extra)]
         with self._lock:
-            self._review = review
             out = self._present(view, show)
+            self._review = review  # after _present, which ends any earlier review
             if show and self._live_current:
                 self._hook_live()
         out["warnings"] += warnings
@@ -152,7 +153,7 @@ class ReviewTools:
             "layer": review.layer,
             "fields": fields,
             "hotkeys": {f"Alt+{i}": v for i, v in enumerate(review.hotkey_values(), start=1)},
-            "resumed_regions": len(saved),
+            "resumed_regions": resumed,
             "saved_to": str(review.path("review.json")),
         })
         return out
@@ -484,6 +485,11 @@ class ReviewTools:
             )
             if entity is None:
                 raise ReviewError(f"project '{review.project}' has no entity with centroids")
+        elif entity not in pack.project.entities:
+            known = sorted(pack.project.entities)
+            raise ReviewError(
+                f"no entity '{entity}' in project '{review.project}'; entities: {known}"
+            )
         regions = [r for r in review.regions(state) if _matches(r.labels, where or {})]
         try:
             keys, points = self._review_ctx(pack, review).entity_points(entity)
@@ -547,7 +553,7 @@ class ReviewTools:
                 Neuroglancer action state.
             """
             review = self._review
-            if review is None or not review.schema.hotkeys:
+            if review is None or not self._live_current or not review.schema.hotkeys:
                 return
             values = review.hotkey_values()
             if digit > len(values):
@@ -574,13 +580,17 @@ class ReviewTools:
     def _autosave(self, state: dict[str, Any]) -> None:
         """Save the review and refresh the status line after any change in the viewer.
 
+        Only while the review's view is the one shown: any other render, link or undo ends
+        the review (see :meth:`Workbench._present`), so another view is never saved into it.
+
         Parameters
         ----------
         state : dict
             New state.
         """
         review = self._review
-        if review is None:
+        if review is None or not self._live_current:
+            self._viewer.set_status(STATUS_KEY, None)
             return
         try:
             review.save(state)

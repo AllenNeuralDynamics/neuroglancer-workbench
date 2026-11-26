@@ -365,6 +365,7 @@ class Workbench(ReviewTools):
         """
         with self._lock:
             self._view = view
+            self._review = None  # a new view ends any review (start_review sets it afterwards)
             out = {"summary": summarize(view.state), "warnings": list(view.warnings)}
             out["ran_with"] = view.ran_with
             out.update(self._show(view.state) if show else self._hold())
@@ -513,6 +514,7 @@ class Workbench(ReviewTools):
             raise WorkbenchError(str(err)) from err
         with self._lock:
             self._view = View(state, url, [], {"link": pointer or "inline"})
+            self._review = None
             out = {"summary": summarize(state), "pointer": pointer}
             out.update(self._show(state) if show else self._hold())
         return out
@@ -535,8 +537,10 @@ class Workbench(ReviewTools):
                 raise WorkbenchError("the live viewer isn't running, so there is nothing to undo")
             done = self._viewer.undo()
             if done:
-                # The restored view isn't the last render, so its provenance is unknown.
+                # The restored view isn't the last render, so its provenance is unknown, and
+                # it isn't the active review's view.
                 self._view = None
+                self._review = None
                 self._live_current = True
             return {"undone": done, "summary": summarize(self._viewer.state)}
 

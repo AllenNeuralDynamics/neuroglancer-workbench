@@ -143,7 +143,7 @@ def test_labels_round_trip() -> None:
     )
     write_labels(annotation, lay, SCHEMA, labels)
     assert annotation["props"] == [2, 2, 1.5, 3]
-    assert annotation["description"] == "gene: Vip\ndim"
+    assert annotation["description"] == "score: 1.5\ncount: 3\ngene: Vip\nnote: dim"
     assert read_regions(lay, SCHEMA)[0].labels == {
         "ok": "No",
         "flag": True,
@@ -155,9 +155,15 @@ def test_labels_round_trip() -> None:
     write_labels(
         annotation, lay, SCHEMA, {"flag": False, "gene": None, "note": None, "score": None}
     )
-    assert annotation["props"] == [2, 1, 0, 3] and "description" not in annotation
-    write_labels(annotation, lay, SCHEMA, {"ok": None})
-    assert annotation["props"][0] == 0
+    assert annotation["props"] == [2, 1, 0, 3] and annotation["description"] == "count: 3"
+    labels = read_regions(lay, SCHEMA)[0].labels
+    assert (labels["score"], labels["count"]) == (None, 3)  # cleared numbers stay unset
+    write_labels(annotation, lay, SCHEMA, {"ok": None, "count": None})
+    assert annotation["props"][0] == 0 and "description" not in annotation
+    # A note that looks like another field survives, and so does that field.
+    write_labels(annotation, lay, SCHEMA, {"gene": "Hpse", "note": "gene: unclear,\nmaybe Sst"})
+    labels = read_regions(lay, SCHEMA)[0].labels
+    assert (labels["gene"], labels["note"]) == ("Hpse", "gene: unclear, maybe Sst")
 
 
 def test_text_fields_from_hand_written_descriptions() -> None:
@@ -167,12 +173,13 @@ def test_text_fields_from_hand_written_descriptions() -> None:
         "id": "p",
         "point": [0, 0, 0],
         "props": [9, 0, 0, 0],
-        "description": "gene: Sst\nlooks smeared\n\nunknown: x",
+        "description": "gene: Sst\nlooks smeared\n\nunknown: x\ncount: many",
     }
     labels = read_regions(layer(annotation), SCHEMA)[0].labels
-    assert (labels["gene"], labels["note"], labels["ok"]) == (
+    assert (labels["gene"], labels["note"], labels["ok"], labels["count"]) == (
         "Sst",
         "looks smeared unknown: x",
+        None,
         None,
     )
     no_note = ReviewSchemaSpec.model_validate({
@@ -216,26 +223,67 @@ def make_review(tmp_path: Path, schema: ReviewSchemaSpec = SCHEMA) -> Review:
     Review
         The review.
     """
-    params = {"mouse": "800792", "round": "R2", "genes": [], "rounds": ["R1", "R2"], "x": None}
-    review = Review("proj", "rec", params, schema, "rev", "Ann Lee", tmp_path)
+    params = {"mouse": "800792", "round": "R2", "genes": ["Vip"]}
+    review = Review(
+        "proj",
+        "rec",
+        params,
+        schema,
+        "rev",
+        "Ann Lee",
+        tmp_path,
+        identity={"mouse": "800792", "round": "R2"},
+    )
     review.grids = {"img_l0": {"x": 0.5, "y": 0.5, "z": 2.0}}
     return review
 
 
 def test_review_identity_and_persistence(tmp_path: Path) -> None:
-    """Reviews have stable ids, save only changes, and resume with first-seen times."""
+    """Reviews are identified by what is reviewed, save only changes, and resume by label."""
     review = make_review(tmp_path)
-    assert review.id == "rec_mouse-800792_round-r2_rounds-r1-r2_quality_ann-lee"
+    assert review.id == "mouse-800792_round-r2_quality_ann-lee"
     assert review.path("regions.csv") == tmp_path / "proj" / f"{review.id}.regions.csv"
-    assert review.load() == []
-    state = {"layers": [layer(new_box([0, 0, 0], [1, 1, 1]))]}
+    assert review.restore(layer()) == 0
+    box = new_box([0, 0, 0], [1, 1, 1])
+    lay = layer(box)
+    write_labels(box, lay, SCHEMA, {"ok": "No", "count": 4})
+    state = {"layers": [lay]}
     assert review.save(state) is True
     assert review.save(state) is False
     saved = json.loads(review.path("review.json").read_text(encoding="utf-8"))
-    assert saved["review"]["reviewer"] == "Ann Lee" and len(saved["first_seen"]) == 1
-    again = make_review(tmp_path)
-    assert again.load() == saved["annotations"]
+    assert saved["review"]["identity"] == {"mouse": "800792", "round": "R2"}
+    assert saved["labels"][box["id"]]["ok"] == "No" and len(saved["first_seen"]) == 1
+
+    # The schema gains a value and a field: saved labels keep their meaning.
+    changed = ReviewSchemaSpec.model_validate({
+        **SCHEMA.model_dump(),
+        "fields": {
+            "new": {"type": "enum", "values": ["a"]},
+            **{
+                k: ({"type": "enum", "values": ["Maybe", "Yes", "No"]} if k == "ok" else v)
+                for k, v in SCHEMA.model_dump()["fields"].items()
+                if k != "flag"
+            },
+        },
+    })
+    props = [
+        {"id": "new", "type": "uint8", "enum_values": [0, 1], "enum_labels": ["unset", "a"]},
+        {
+            "id": "ok",
+            "type": "uint8",
+            "enum_values": [0, 1, 2, 3],
+            "enum_labels": ["unset", "Maybe", "Yes", "No"],
+        },
+        {"id": "score", "type": "float32"},
+        {"id": "count", "type": "int32"},
+    ]
+    again = make_review(tmp_path, changed)
+    fresh = {"name": "rev", "annotationProperties": props, "annotations": []}
+    assert again.restore(fresh) == 1
     assert again.first_seen == saved["first_seen"]
+    restored = read_regions(fresh, changed)[0].labels
+    assert (restored["ok"], restored["count"], restored["new"]) == ("No", 4, None)
+    assert fresh["annotations"][0]["props"] == [0, 3, 0, 4]
     with pytest.raises(ReviewError, match="no 'rev' layer"):
         review.regions({"layers": []})
 
@@ -252,8 +300,7 @@ def test_review_reports(tmp_path: Path) -> None:
     assert summary["labels"]["ok"] == {"no": 1, "yes": 1}
     assert summary["labels"]["flag"] == {"true": 1, "unset": 1}
     assert summary["by_type"] == {"box": 1, "point": 1}
-    # Numeric fields have no "unset" in Neuroglancer; they read as 0.
-    assert summary["latest"][0]["labels"] == {"ok": "No", "flag": True, "score": 0, "count": 0}
+    assert summary["latest"][0]["labels"] == {"ok": "No", "flag": True}
     assert review.status(state).startswith("quality: 2 regions, 0 without ok · Alt+1 Yes, Alt+2 No")
     row = review.rows(state)[0]
     assert (row["x_min_um"], row["z_max_um"], row["y_center_um"]) == (1.0, 9.0, 2.5)
@@ -469,3 +516,32 @@ def test_cells_in_regions_errors(eng_wb: tuple[Workbench, dict[str, Any]], tmp_p
     wb.start_review("flat", {"dataset": "d1"})
     with pytest.raises(ReviewError, match="no entity with centroids"):
         wb.cells_in_regions()
+
+
+def test_review_ends_when_the_view_changes(wb: Workbench) -> None:
+    """Another render, a link or undo ends the review, so its file is never overwritten."""
+    wb.start_review("hcr_ctl", R2, reviewer="t")
+    wb.mark_region({"alignment": "bad"}, center_um=[1, 2, 3])
+    saved = wb._review.path("review.json")
+    viewer = wb._viewer
+    # Same round with other genes: a view with an empty layer of the same name.
+    wb.run_recipe("hcr_ctl", "review_round", {**R2, "genes": ["Tac"]})
+    assert wb._review is None
+    viewer.callbacks[0](viewer.state)
+    viewer.keys["alt+digit3"]({"selectedValues": {"R2 review": {"annotationId": "x"}}})
+    assert len(json.loads(saved.read_text(encoding="utf-8"))["annotations"]) == 1
+    assert viewer.status[STATUS_KEY] is None
+    with pytest.raises(ReviewError, match="no review is active"):
+        wb.review_summary()
+    # Display choices aren't part of the review's identity, so it resumes.
+    assert (
+        wb.start_review("hcr_ctl", {**R2, "genes": ["Tac"]}, reviewer="t")["resumed_regions"] == 1
+    )
+    with pytest.raises(ReviewError, match="no entity 'nope'"):
+        wb.cells_in_regions(entity="nope")
+    wb.open_link("https://ng/#!" + json.dumps({"layers": []}))
+    assert wb._review is None
+    wb.start_review("hcr_ctl", R2, reviewer="t")
+    wb.run_recipe("hcr_ctl", "cell", {"mouse": "800792", "cell_id": 4, "round": "R2"})
+    wb.start_review("hcr_ctl", R2, reviewer="t")
+    assert wb.undo()["undone"] is True and wb._review is None

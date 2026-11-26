@@ -1,8 +1,9 @@
 """Regions: review annotations read as labelled shapes, and labels written back to them.
 
-Enum and bool fields are stored as annotation properties (value 0 means "unset"); numeric
-fields as numeric properties; text fields as ``field: value`` lines in the annotation's
-description. Free text that isn't a ``field: value`` line goes to a text field named ``note``.
+Enum and bool fields are stored as annotation properties (value 0 means "unset"). Text and
+number fields are stored as ``field: value`` lines in the annotation's description (numbers
+are also shown as properties). Free text that isn't a ``field: value`` line goes to a text
+field named ``note``.
 """
 
 from __future__ import annotations
@@ -124,8 +125,11 @@ def _geometry(annotation: dict[str, Any]) -> tuple[str, np.ndarray, np.ndarray, 
     return kind, np.minimum(a, b), np.maximum(a, b), None
 
 
-def _text_fields(description: str | None, schema: ReviewSchemaSpec) -> dict[str, str]:
-    """Read text fields from an annotation description.
+DESCRIBED = ("str", "int", "float")
+
+
+def _described_fields(description: str | None, schema: ReviewSchemaSpec) -> dict[str, Any]:
+    """Read the fields kept in an annotation description (text and numbers).
 
     Parameters
     ----------
@@ -136,20 +140,24 @@ def _text_fields(description: str | None, schema: ReviewSchemaSpec) -> dict[str,
 
     Returns
     -------
-    dict[str, str]
-        Text field -> value.
+    dict[str, Any]
+        Field -> value; numbers that don't parse are left out.
     """
-    text_fields = {n for n, f in schema.fields.items() if f.type == "str"}
-    out: dict[str, str] = {}
+    kinds = {n: f.type for n, f in schema.fields.items() if f.type in DESCRIBED}
+    out: dict[str, Any] = {}
     loose = []
     for line in (description or "").splitlines():
         match = _LINE.match(line)
-        if match and match.group(1) in text_fields:
-            out[match.group(1)] = match.group(2).strip()
+        if match and match.group(1) in kinds:
+            name, text = match.group(1), match.group(2).strip()
+            try:
+                out[name] = {"int": int, "float": float}.get(kinds[name], str)(text)
+            except ValueError:
+                continue
         elif line.strip():
             loose.append(line.strip())
-    if loose and NOTE in text_fields:
-        out[NOTE] = " ".join([out.get(NOTE, ""), *loose]).strip()
+    if loose and kinds.get(NOTE) == "str":
+        out[NOTE] = " ".join([str(out.get(NOTE, "")), *loose]).strip()
     return out
 
 
@@ -174,13 +182,14 @@ def read_labels(
     """
     definitions = {p["id"]: p for p in layer.get("annotationProperties", [])}
     values = dict(zip(definitions, annotation.get("props", [])))
-    text = _text_fields(annotation.get("description"), schema)
+    described = _described_fields(annotation.get("description"), schema)
     labels: dict[str, Any] = {}
     for name, spec in schema.fields.items():
         raw = values.get(name)
-        if spec.type == "str":
-            labels[name] = text.get(name) or None
-        elif raw is not None and "enum_labels" in definitions[name]:
+        if spec.type in DESCRIBED:
+            value = described.get(name)
+            labels[name] = None if value == "" else value
+        elif raw is not None and name in definitions:
             prop = definitions[name]
             label = dict(zip(prop["enum_values"], prop["enum_labels"])).get(int(raw), UNSET)
             if label == UNSET:
@@ -188,7 +197,7 @@ def read_labels(
             else:
                 labels[name] = label == "yes" if spec.type == "bool" else label
         else:
-            labels[name] = raw
+            labels[name] = None
     return labels
 
 
@@ -297,9 +306,13 @@ def write_labels(
         else:
             props.append(0 if value is None else value)
     annotation["props"] = props
-    text = [n for n, f in schema.fields.items() if f.type == "str" and current.get(n)]
-    lines = [f"{n}: {current[n]}" for n in text if n != NOTE]
-    lines += [str(current[NOTE])] if NOTE in text else []
+    # Text and numbers go in the description as `field: value` lines, so unset stays unset
+    # and a note can't be mistaken for another field.
+    lines = [
+        f"{n}: {' '.join(str(current[n]).split())}"
+        for n, f in schema.fields.items()
+        if f.type in DESCRIBED and current.get(n) is not None and current.get(n) != ""
+    ]
     if lines:
         annotation["description"] = "\n".join(lines)
     else:
