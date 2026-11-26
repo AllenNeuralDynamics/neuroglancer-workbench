@@ -238,6 +238,7 @@ def eng_pack_files() -> dict[str, Any]:
             "extends": "base.image",
             "settings": {
                 "colors": {"488": "#00ff00"},
+                "channel_contrast": {"561": {"method": "fixed", "range": [5, 6]}},
                 "hidden_channels": ["405"],
                 "label": "{round} {gene}",
                 "contrast": {
@@ -423,6 +424,7 @@ def test_passport_renders_one_panel_per_round(pack: Pack, source: MemorySource) 
     r1 = view.state["layers"][1]
     assert r1["source"] == "zarr://s3://b/r1/ch_488.zarr"
     assert r1["shaderControls"]["normalized"]["range"] == [1.0, 63.0]
+    assert view.state["layers"][2]["shaderControls"]["normalized"]["range"] == [5, 6]
     assert '"#00ff00"' in r1["shader"]
     assert view.state["layers"][0]["visible"] is False
     mask = view.state["layers"][3]

@@ -96,6 +96,8 @@ on anything new.
 - **Gene per channel:** `processing_manifest.json` → `gene_dict[<wl>].gene`, which differs per round.
 - **Lab palette** (preset `hcr.default`): 488 `#2E8B57`, 514 `#D95F5F`, 561 `#3F78BF`, 594 `#33B5C5`,
   638 `#8A63B8`.
+- **Contrast** (preset `hcr.default`, set by the lab 2026-11-26): fixed invlerp windows, 90–500 for spot channels
+  and 90–900 for 405.
 - **Pipeline styling** (preset `hcr.pipeline`, from `fused_ng.json`):
   - colours 488 `#00ff00`, 514 `#ff0000`, 561 `#0000ff`, 594 `#00ffff`, 638 `#ff00ff`, 405 white;
   - invlerp range 90–1200;

@@ -380,7 +380,7 @@ def test_cli_view(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
         "-p",
         "mouse=800792",
         "-p",
-        "cell_id=4",
+        "cell_id=999999",
         "-p",
         "round=R2",
         "--offline",

@@ -63,6 +63,9 @@ Then open a PR and ask a project scientist to review it.
 - `kind` is `image`, `segmentation`, `annotation` or `view`.
 - `extends` names a local preset or `base.<id>`, which must be of the same kind.
 - `settings` are deep-merged over the parent's.
+- Image presets set `colors` and `channel_contrast` per channel (keyed by the channel variable, e.g. wavelength);
+  channels without an entry use `color` and `contrast`. `contrast` is `{method: fixed, range}` or
+  `{method: percentile, low, high, from_level, fallback_range}` (sampled from one chunk, so slower to render).
 - View presets may set Neuroglancer's chunk budgets, `gpu_memory_limit_gb` and `system_memory_limit_gb` (defaults
   1 and 2). They travel with shared links, so raise them only for views that need it (e.g. whole-volume masks).
 

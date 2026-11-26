@@ -326,6 +326,9 @@ def image_channels(
         named = w.with_vars(**{label_name: label if label is not None else "?"})
         visible = args.get("visible", str(channel) not in settings.get("hidden_channels", []))
         color = settings.get("colors", {}).get(str(channel), settings.get("color", "#ffffff"))
+        contrast = settings.get("channel_contrast", {}).get(str(channel)) or settings.get(
+            "contrast", {}
+        )
         layer = {
             "type": "image",
             "name": str(
@@ -333,9 +336,7 @@ def image_channels(
             ),
             "source": layer_source(w, args["asset"]),
             "shader": IMAGE_SHADER.format(color=color),
-            "shaderControls": {
-                "normalized": {"range": _contrast(w, url, settings.get("contrast", {}))}
-            },
+            "shaderControls": {"normalized": {"range": _contrast(w, url, contrast)}},
             "opacity": settings.get("opacity", 1.0),
             "blend": settings.get("blend", "additive"),
             "visible": bool(c.render(visible)),

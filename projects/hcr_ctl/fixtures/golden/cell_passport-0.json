@@ -33,7 +33,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       900
       ]
      }
     },
@@ -50,7 +50,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -67,7 +67,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -84,7 +84,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -161,7 +161,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       900
       ]
      }
     },
@@ -178,7 +178,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -195,7 +195,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -212,7 +212,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -229,7 +229,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -246,7 +246,7 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
@@ -373,16 +373,5 @@
   ],
   "projectionScale": 160.0
  },
- "warnings": [
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-12_13-00-00_processed_2026-07-17_23-08-57/image_tile_fusing/fused/channel_405.zarr/6/.zarray (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-12_13-00-00_processed_2026-07-17_23-08-57/image_tile_fusing/fused/channel_488.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-12_13-00-00_processed_2026-07-17_23-08-57/image_tile_fusing/fused/channel_561.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-12_13-00-00_processed_2026-07-17_23-08-57/image_tile_fusing/fused/channel_594.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_405.zarr/6/.zarray (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_488.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_561.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_594.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_638.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]"
- ]
+ "warnings": []
 }
