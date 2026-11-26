@@ -1,0 +1,866 @@
+"""Load project packs from disk and validate them across files (contract tier 1)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+import yaml
+from pydantic import BaseModel, ValidationError
+
+from .blocks import BLOCKS
+from .models import (
+    EntitySpec,
+    PresetSpec,
+    ProjectSpec,
+    RecipeSpec,
+    ReviewSchemaSpec,
+    TableSpec,
+    TransformSpec,
+)
+from .templates import entity_names, index_names, is_template, iter_strings, template_roots
+
+BASE_PREFIX = "base."
+BASE_PRESETS_DIR = Path(__file__).parent / "base_presets"
+_PLAIN_NAME = re.compile(r"^[A-Za-z_]\w*$")
+_M = TypeVar("_M", bound=BaseModel)
+
+
+class PackValidationError(Exception):
+    """Raised when a pack has one or more problems; lists all of them at once.
+
+    Parameters
+    ----------
+    root : Path
+        Pack directory.
+    issues : list[str]
+        One message per problem, each prefixed with the file it concerns.
+    """
+
+    def __init__(self, root: Path, issues: list[str]) -> None:
+        """Store the pack directory and its issues."""
+        self.root = root
+        self.issues = issues
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        """Format the issues as a readable list.
+
+        Returns
+        -------
+        str
+            Pack name, issue count and one issue per line.
+        """
+        lines = "\n".join(f"  - {issue}" for issue in self.issues)
+        return f"pack '{self.root.name}' has {len(self.issues)} issue(s):\n{lines}"
+
+
+@dataclass
+class Pack:
+    """A loaded, validated project pack.
+
+    Attributes
+    ----------
+    root : Path
+        Pack directory.
+    project : ProjectSpec
+        The data model from ``project.yaml``.
+    presets : dict[str, PresetSpec]
+        Pack presets by id.
+    recipes : dict[str, RecipeSpec]
+        View recipes by id.
+    reviews : dict[str, ReviewSchemaSpec]
+        Region-review schemas by id.
+    base_presets : dict[str, PresetSpec]
+        Engine presets, referenced as ``base.<id>``.
+    """
+
+    root: Path
+    project: ProjectSpec
+    presets: dict[str, PresetSpec]
+    recipes: dict[str, RecipeSpec]
+    reviews: dict[str, ReviewSchemaSpec]
+    base_presets: dict[str, PresetSpec]
+
+    def get_preset(self, ref: str) -> PresetSpec:
+        """Look up a preset by local id or ``base.<id>``.
+
+        Parameters
+        ----------
+        ref : str
+            Preset reference.
+
+        Returns
+        -------
+        PresetSpec
+            The preset.
+
+        Raises
+        ------
+        KeyError
+            If no such preset exists.
+        """
+        found = _lookup_preset(ref, self.presets, self.base_presets)
+        if found is None:
+            raise KeyError(f"unknown preset {ref!r}")
+        return found
+
+    def resolve_preset(self, ref: str) -> dict[str, Any]:
+        """Return a preset's settings merged over everything it extends.
+
+        Parameters
+        ----------
+        ref : str
+            Preset reference.
+
+        Returns
+        -------
+        dict[str, Any]
+            Effective settings; child values win, nested mappings are merged.
+        """
+        merged: dict[str, Any] = {}
+        for preset in reversed(_preset_chain(ref, self.presets, self.base_presets)):
+            merged = deep_merge(merged, preset.settings)
+        return merged
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Merge two mappings recursively; values in ``override`` win.
+
+    Parameters
+    ----------
+    base : dict[str, Any]
+        Parent settings.
+    override : dict[str, Any]
+        Child settings.
+
+    Returns
+    -------
+    dict[str, Any]
+        A new merged mapping.
+    """
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def discover_packs(projects_dir: Path) -> list[Path]:
+    """Find pack directories (those holding a ``project.yaml``).
+
+    Parameters
+    ----------
+    projects_dir : Path
+        Directory containing one sub-directory per pack.
+
+    Returns
+    -------
+    list[Path]
+        Pack directories, sorted by name.
+    """
+    return sorted(p.parent for p in Path(projects_dir).glob("*/project.yaml"))
+
+
+def load_base_presets() -> dict[str, PresetSpec]:
+    """Load the presets shipped with the engine.
+
+    Returns
+    -------
+    dict[str, PresetSpec]
+        Base presets by id (without the ``base.`` prefix).
+
+    Raises
+    ------
+    PackValidationError
+        If a shipped preset is invalid.
+    """
+    issues: list[str] = []
+    presets = _load_dir(BASE_PRESETS_DIR, BASE_PRESETS_DIR.parent, PresetSpec, issues)
+    issues += [
+        f"base preset '{p.id}' must not extend another preset"
+        for p in presets.values()
+        if p.extends
+    ]
+    if issues:
+        raise PackValidationError(BASE_PRESETS_DIR, issues)
+    return presets
+
+
+def load_pack(root: Path) -> Pack:
+    """Load a pack and validate it within and across its files.
+
+    Parameters
+    ----------
+    root : Path
+        Pack directory.
+
+    Returns
+    -------
+    Pack
+        The validated pack.
+
+    Raises
+    ------
+    PackValidationError
+        Listing every problem found.
+    """
+    root = Path(root)
+    issues: list[str] = []
+    project = _parse(root / "project.yaml", root, ProjectSpec, issues)
+    presets = _load_dir(root / "presets", root, PresetSpec, issues)
+    recipes = _load_dir(root / "recipes", root, RecipeSpec, issues)
+    reviews = _load_dir(root / "reviews", root, ReviewSchemaSpec, issues)
+    base = load_base_presets()
+    issues += _check_presets(presets, base)
+    if project is None:
+        raise PackValidationError(root, issues)
+    pack = Pack(root, project, presets, recipes, reviews, base)
+    issues += _check_project(project)
+    for recipe in recipes.values():
+        issues += _check_recipe(recipe, pack)
+    if issues:
+        raise PackValidationError(root, issues)
+    return pack
+
+
+# --- file loading ------------------------------------------------------------------------
+
+
+def _parse(path: Path, root: Path, model: type[_M], issues: list[str]) -> _M | None:
+    """Read one YAML file into a model, recording problems instead of raising.
+
+    Parameters
+    ----------
+    path : Path
+        File to read.
+    root : Path
+        Pack directory, used to shorten file names in messages.
+    model : type
+        Pydantic model to validate against.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    BaseModel or None
+        The model, or None if the file is missing or invalid.
+    """
+    where = path.relative_to(root).as_posix()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        issues.append(f"{where}: file not found")
+        return None
+    except yaml.YAMLError as err:
+        issues.append(f"{where}: invalid YAML: {err}")
+        return None
+    if not isinstance(data, dict):
+        issues.append(f"{where}: expected a mapping at the top level")
+        return None
+    try:
+        return model.model_validate(data)
+    except ValidationError as err:
+        for e in err.errors():
+            loc = ".".join(str(part) for part in e["loc"]) or "(top level)"
+            issues.append(f"{where}: {loc}: {e['msg']}")
+        return None
+
+
+def _load_dir(directory: Path, root: Path, model: type[_M], issues: list[str]) -> dict[str, _M]:
+    """Load every ``*.yaml`` in a directory; each file's ``id`` must match its name.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory to scan; a missing directory yields nothing.
+    root : Path
+        Pack directory, used to shorten file names in messages.
+    model : type
+        Pydantic model each file must satisfy.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    dict[str, BaseModel]
+        Valid models by id.
+    """
+    out: dict[str, _M] = {}
+    for path in sorted(directory.glob("*.yaml")):
+        spec = _parse(path, root, model, issues)
+        if spec is None:
+            continue
+        if spec.id != path.stem:
+            issues.append(
+                f"{path.relative_to(root).as_posix()}: id '{spec.id}' must match the file name"
+            )
+            continue
+        out[spec.id] = spec
+    return out
+
+
+# --- presets -----------------------------------------------------------------------------
+
+
+def _lookup_preset(
+    ref: str, local: dict[str, PresetSpec], base: dict[str, PresetSpec]
+) -> PresetSpec | None:
+    """Find a preset by local id or ``base.<id>``.
+
+    Parameters
+    ----------
+    ref : str
+        Preset reference.
+    local : dict[str, PresetSpec]
+        Pack presets.
+    base : dict[str, PresetSpec]
+        Engine presets.
+
+    Returns
+    -------
+    PresetSpec or None
+        The preset, if it exists.
+    """
+    if ref.startswith(BASE_PREFIX):
+        return base.get(ref[len(BASE_PREFIX) :])
+    return local.get(ref)
+
+
+def _preset_chain(
+    ref: str, local: dict[str, PresetSpec], base: dict[str, PresetSpec]
+) -> list[PresetSpec]:
+    """Follow ``extends`` from a preset to its root.
+
+    Parameters
+    ----------
+    ref : str
+        Starting preset reference.
+    local : dict[str, PresetSpec]
+        Pack presets.
+    base : dict[str, PresetSpec]
+        Engine presets.
+
+    Returns
+    -------
+    list[PresetSpec]
+        The preset first, then its ancestors.
+
+    Raises
+    ------
+    KeyError
+        If a preset in the chain does not exist.
+    ValueError
+        If the chain loops.
+    """
+    chain: list[PresetSpec] = []
+    seen: set[str] = set()
+    current: str | None = ref
+    while current is not None:
+        if current in seen:
+            raise ValueError(f"preset inheritance loops through {current!r}")
+        seen.add(current)
+        preset = _lookup_preset(current, local, base)
+        if preset is None:
+            raise KeyError(f"unknown preset {current!r}")
+        chain.append(preset)
+        current = preset.extends
+    return chain
+
+
+def _check_presets(local: dict[str, PresetSpec], base: dict[str, PresetSpec]) -> list[str]:
+    """Check that every pack preset's inheritance chain resolves.
+
+    Parameters
+    ----------
+    local : dict[str, PresetSpec]
+        Pack presets.
+    base : dict[str, PresetSpec]
+        Engine presets.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues = []
+    for preset in local.values():
+        where = f"presets/{preset.id}.yaml"
+        if preset.id.startswith(BASE_PREFIX):
+            issues.append(
+                f"{where}: ids starting with '{BASE_PREFIX}' are reserved for engine presets"
+            )
+            continue
+        try:
+            chain = _preset_chain(preset.id, local, base)
+        except (KeyError, ValueError) as err:
+            issues.append(f"{where}: {err.args[0]}")
+            continue
+        kinds = {p.kind for p in chain}
+        if len(kinds) > 1:
+            issues.append(f"{where}: extends a preset of a different kind ({sorted(kinds)})")
+    return issues
+
+
+# --- project -----------------------------------------------------------------------------
+
+
+def _check_template(where: str, template: str, allowed: set[str], indexes: set[str]) -> list[str]:
+    """Check a template's fields and indexes against what is defined.
+
+    Parameters
+    ----------
+    where : str
+        Location for messages.
+    template : str
+        Template string.
+    allowed : set[str]
+        Root names that may appear.
+    indexes : set[str]
+        Names that may be used as indexes.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    try:
+        roots = template_roots(template)
+    except ValueError as err:
+        return [f"{where}: {err}"]
+    issues = []
+    if roots - allowed:
+        issues.append(f"{where}: unknown template field(s) {sorted(roots - allowed)}")
+    if index_names(template) - indexes:
+        issues.append(
+            f"{where}: unknown index variable(s) {sorted(index_names(template) - indexes)}"
+        )
+    return issues
+
+
+def _asset_cycles(deps: dict[str, set[str]]) -> list[str]:
+    """Find assets whose path templates refer back to themselves.
+
+    Parameters
+    ----------
+    deps : dict[str, set[str]]
+        For each asset, the other assets its path references.
+
+    Returns
+    -------
+    list[str]
+        Names of assets that are part of a reference cycle.
+    """
+    cyclic = []
+    for start in deps:
+        stack, seen = list(deps[start]), set()
+        while stack:
+            node = stack.pop()
+            if node == start:
+                cyclic.append(start)
+                break
+            if node not in seen:
+                seen.add(node)
+                stack.extend(deps.get(node, ()))
+    return sorted(cyclic)
+
+
+def _check_project(p: ProjectSpec) -> list[str]:
+    """Check references within ``project.yaml``.
+
+    Parameters
+    ----------
+    p : ProjectSpec
+        The parsed project.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues: list[str] = []
+    variables = set(p.variables) | {p.discovery.key}
+    allowed = variables | set(p.discovery.fields) | set(p.assets)
+    deps = {}
+    for name, asset in p.assets.items():
+        issues += _check_template(
+            f"project.yaml: assets.{name}.path", asset.path, allowed, variables
+        )
+        try:
+            deps[name] = template_roots(asset.path) & set(p.assets)
+        except ValueError:
+            deps[name] = set()
+        if asset.voxel_size and set(asset.voxel_size) - set(p.coordinates.axes):
+            issues.append(f"project.yaml: assets.{name}.voxel_size: axes not in coordinates.axes")
+    issues += [f"project.yaml: assets.{n}.path: refers back to itself" for n in _asset_cycles(deps)]
+    issues += _check_grids(p)
+    if set(p.defaults) - set(p.variables):
+        issues.append(
+            f"project.yaml: defaults: {sorted(set(p.defaults) - set(p.variables))} not in variables"
+        )
+    for name, label in p.labels.items():
+        asset = p.assets.get(label.asset)
+        if asset is None or asset.kind != "json":
+            issues.append(f"project.yaml: labels.{name}.asset: '{label.asset}' is not a json asset")
+        issues += _check_template(
+            f"project.yaml: labels.{name}.json_path", label.json_path, variables, variables
+        )
+    if p.coordinates.voxel_size and set(p.coordinates.voxel_size) - set(p.coordinates.axes):
+        issues.append("project.yaml: coordinates.voxel_size: axes not in coordinates.axes")
+    located: dict[str, TableSpec | TransformSpec] = {
+        **{f"tables.{k}": v for k, v in p.tables.items()},
+        **{f"transforms.{k}": v for k, v in p.transforms.items()},
+    }
+    for name, item in located.items():
+        if item.path:
+            issues += _check_template(f"project.yaml: {name}.path", item.path, allowed, variables)
+    for name, entity in p.entities.items():
+        issues += _check_entity(name, entity, p)
+    return issues
+
+
+def _check_grids(p: ProjectSpec) -> list[str]:
+    """Check that grid references point at another image or segmentation asset.
+
+    Parameters
+    ----------
+    p : ProjectSpec
+        The parsed project.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    refs = [(f"assets.{n}.grid", a.grid, n) for n, a in p.assets.items() if a.grid]
+    refs += [
+        (f"tables.{n}.coordinates.grid", t.coordinates.grid, None)
+        for n, t in p.tables.items()
+        if t.coordinates and t.coordinates.grid
+    ]
+    issues = []
+    for where, grid, owner in refs:
+        target = p.assets.get(grid.asset)
+        if target is None or target.kind not in ("image", "segmentation") or grid.asset == owner:
+            issues.append(
+                f"project.yaml: {where}: '{grid.asset}' is not another image or segmentation asset"
+            )
+    return issues
+
+
+def _check_entity(name: str, entity: EntitySpec, p: ProjectSpec) -> list[str]:
+    """Check an entity's references to tables, assets, columns and other entities.
+
+    Parameters
+    ----------
+    name : str
+        Entity name.
+    entity : EntitySpec
+        The entity.
+    p : ProjectSpec
+        The project it belongs to.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    where = f"project.yaml: entities.{name}"
+    issues = []
+    table = p.tables.get(entity.table) if entity.table else None
+    if entity.table and table is None:
+        issues.append(f"{where}.table: unknown table '{entity.table}'")
+    if entity.label_asset:
+        asset = p.assets.get(entity.label_asset)
+        if asset is None or asset.kind != "segmentation":
+            issues.append(
+                f"{where}.label_asset: '{entity.label_asset}' is not a segmentation asset"
+            )
+    if entity.members_of and entity.members_of not in p.entities:
+        issues.append(f"{where}.members_of: unknown entity '{entity.members_of}'")
+    if table is not None and table.columns:
+        for field in ("key", "centroid", "member_key"):
+            missing = set(getattr(entity, field) or []) - set(table.columns)
+            if missing:
+                table_ref = f"tables.{entity.table}.columns"
+                issues.append(f"{where}.{field}: columns {sorted(missing)} not in {table_ref}")
+    return issues
+
+
+# --- recipes -----------------------------------------------------------------------------
+
+
+def _is_pending(kind: str, name: str, p: ProjectSpec) -> bool:
+    """Whether a required input is not published yet.
+
+    Parameters
+    ----------
+    kind : str
+        ``tables``, ``transforms`` or ``entities``.
+    name : str
+        Input name.
+    p : ProjectSpec
+        The project.
+
+    Returns
+    -------
+    bool
+        True if the input, or an entity's table, is marked pending.
+    """
+    if kind == "entities":
+        table = p.tables.get(p.entities[name].table or "")
+        return bool(table and table.pending)
+    return getattr(p, kind)[name].pending
+
+
+def _ref_exists(kind: str, value: str, pack: Pack) -> bool:
+    """Whether a block argument names an existing pack object.
+
+    Parameters
+    ----------
+    kind : str
+        Object kind from the block registry.
+    value : str
+        Literal name.
+    pack : Pack
+        The pack.
+
+    Returns
+    -------
+    bool
+        True if the object exists.
+    """
+    if kind == "preset":
+        return _lookup_preset(value, pack.presets, pack.base_presets) is not None
+    if kind == "review":
+        return value in pack.reviews
+    return value in getattr(pack.project, f"{kind}s")
+
+
+def _check_recipe(recipe: RecipeSpec, pack: Pack) -> list[str]:
+    """Check a recipe's requirements, parameters and build steps.
+
+    Parameters
+    ----------
+    recipe : RecipeSpec
+        The recipe.
+    pack : Pack
+        The pack it belongs to.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    where = f"recipes/{recipe.id}.yaml"
+    issues = []
+    for req in recipe.requires:
+        kind, _, name = req.partition(".")
+        if kind not in ("tables", "transforms", "entities") or name not in getattr(
+            pack.project, kind
+        ):
+            issues.append(f"{where}: requires: unknown input '{req}'")
+        elif recipe.status == "ready" and _is_pending(kind, name, pack.project):
+            issues.append(f"{where}: requires '{req}', which is pending; set 'status: pending'")
+    for name, param in recipe.params.items():
+        if param.choices and not param.required and param.default not in param.choices:
+            issues.append(f"{where}: params.{name}: default is not one of the choices")
+    scope = set(recipe.params) | {"entity"}
+    return issues + _check_steps(recipe.build, f"{where}: build", scope, recipe, pack)
+
+
+def _check_steps(
+    steps: list[Any], where: str, scope: set[str], recipe: RecipeSpec, pack: Pack
+) -> list[str]:
+    """Check a list of build steps, recursing into nested steps.
+
+    Parameters
+    ----------
+    steps : list[Any]
+        Steps, each ``{block: <name>, ...}``.
+    where : str
+        Location prefix for messages.
+    scope : set[str]
+        Names templates may reference here (params, loop variables, ``entity``).
+    recipe : RecipeSpec
+        The recipe, for parameter defaults.
+    pack : Pack
+        The pack.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues: list[str] = []
+    for i, step in enumerate(steps):
+        loc = f"{where}[{i}]"
+        spec = BLOCKS.get(step.get("block")) if isinstance(step, dict) else None
+        if spec is None:
+            issues.append(f"{loc}: unknown or missing block (known: {sorted(BLOCKS)})")
+            continue
+        args = {k: v for k, v in step.items() if k != "block"}
+        if spec.required - args.keys():
+            issues.append(f"{loc}: missing argument(s) {sorted(spec.required - args.keys())}")
+        if args.keys() - spec.allowed:
+            issues.append(f"{loc}: unknown argument(s) {sorted(args.keys() - spec.allowed)}")
+        inner = scope
+        if "var" in spec.required:
+            var = args.get("var")
+            if isinstance(var, str) and _PLAIN_NAME.match(var) and var != "entity":
+                inner = scope | {var}
+            else:
+                issues.append(f"{loc}.var: must be a plain name (and not 'entity')")
+        for key, value in args.items():
+            if key in spec.steps:
+                if isinstance(value, list):
+                    issues += _check_steps(
+                        value, f"{loc}.{key}", inner if key == "do" else scope, recipe, pack
+                    )
+                else:
+                    issues.append(f"{loc}.{key}: expected a list of steps")
+            elif key != "var":
+                ref = (spec.refs.get(key), spec.preset_kind)
+                issues += _check_value(f"{loc}.{key}", value, ref, scope, recipe, pack)
+    return issues
+
+
+def _check_value(
+    where: str,
+    value: Any,  # noqa: ANN401
+    ref: tuple[str | None, str | None],
+    scope: set[str],
+    recipe: RecipeSpec,
+    pack: Pack,
+) -> list[str]:
+    """Check one block argument: template fields, entities and object references.
+
+    Parameters
+    ----------
+    where : str
+        Location for messages.
+    value : Any
+        Argument value.
+    ref : tuple[str or None, str or None]
+        Object kind the argument names (if any), and the preset kind the block needs.
+    scope : set[str]
+        Names templates may reference.
+    recipe : RecipeSpec
+        The recipe, for parameters and status.
+    pack : Pack
+        The pack.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues = []
+    for s in iter_strings(value):
+        if is_template(s):
+            found = _check_template(where, s, scope, scope)
+            issues += found or _check_entities(where, s, recipe, pack)
+    ref_kind, preset_kind = ref
+    if ref_kind and isinstance(value, str) and not issues:
+        for name in _ref_candidates(value, recipe):
+            issues += _check_ref(where, ref_kind, name, preset_kind, recipe, pack)
+    return issues
+
+
+def _ref_candidates(value: str, recipe: RecipeSpec) -> list[str]:
+    """List the literal names a reference argument can take.
+
+    A literal names itself. A bare ``"{param}"`` can take the parameter's default and any of
+    its choices. Other templates can't be resolved before rendering.
+
+    Parameters
+    ----------
+    value : str
+        Argument value.
+    recipe : RecipeSpec
+        The recipe, for its parameters.
+
+    Returns
+    -------
+    list[str]
+        Names to check, without duplicates.
+    """
+    if not is_template(value):
+        return [value]
+    bare = value.startswith("{") and value.endswith("}")
+    param = recipe.params.get(value[1:-1]) if bare else None
+    if param is None:
+        return []
+    names = ([] if param.required else [param.default]) + list(param.choices or [])
+    return list(dict.fromkeys(n for n in names if isinstance(n, str)))
+
+
+def _check_ref(
+    where: str, kind: str, name: str, preset_kind: str | None, recipe: RecipeSpec, pack: Pack
+) -> list[str]:
+    """Check that a referenced object exists, fits the block and is usable by the recipe.
+
+    Parameters
+    ----------
+    where : str
+        Location for messages.
+    kind : str
+        Object kind (``asset``, ``table``, ``transform``, ``preset`` or ``review``).
+    name : str
+        Literal object name.
+    preset_kind : str or None
+        Preset kind the block needs.
+    recipe : RecipeSpec
+        The recipe, for its status.
+    pack : Pack
+        The pack.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    if not _ref_exists(kind, name, pack):
+        return [f"{where}: unknown {kind} '{name}'"]
+    if kind == "preset" and preset_kind and pack.get_preset(name).kind != preset_kind:
+        actual = pack.get_preset(name).kind
+        return [f"{where}: preset '{name}' has kind '{actual}'; this block needs '{preset_kind}'"]
+    if kind == "transform" and pack.project.transforms[name].kind != "affine":
+        actual = pack.project.transforms[name].kind
+        return [f"{where}: transform '{name}' is {actual}; Neuroglancer layers only apply affine"]
+    pending = kind in ("table", "transform") and _is_pending(f"{kind}s", name, pack.project)
+    if pending and recipe.status == "ready":
+        return [f"{where}: uses pending {kind}s.{name}; set 'status: pending'"]
+    return []
+
+
+def _check_entities(where: str, template: str, recipe: RecipeSpec, pack: Pack) -> list[str]:
+    """Check the entities a template refers to exist and are usable by the recipe.
+
+    Parameters
+    ----------
+    where : str
+        Location for messages.
+    template : str
+        A well-formed template.
+    recipe : RecipeSpec
+        The recipe, for its status.
+    pack : Pack
+        The pack.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues = []
+    for name in sorted(entity_names(template)):
+        if name not in pack.project.entities:
+            issues.append(f"{where}: unknown entity '{name}'")
+        elif recipe.status == "ready" and _is_pending("entities", name, pack.project):
+            issues.append(f"{where}: uses pending entities.{name}; set 'status: pending'")
+    return issues

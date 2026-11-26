@@ -17,7 +17,15 @@ readme = "README.md"
 version = "0.0.0"
 
 dependencies = [
+    "pydantic>=2.7,<3",
+    "pyyaml>=6,<7",
 ]
+
+[project.scripts]
+ngw = "neuroglancer_workbench.cli:main"
+
+[project.entry-points.pytest11]
+neuroglancer_workbench = "neuroglancer_workbench.testkit.plugin"
 
 [dependency-groups]
 dev = [
@@ -37,9 +45,12 @@ docs = { requires-python = ">=3.12" }
 packages = ["src/neuroglancer_workbench"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests", "projects"]
 addopts = [
     "--cov=src",
-    "--cov-report=term-missing"
+    "--cov-report=term-missing",
+    "-p", "pytester",
+    "-p", "no:neuroglancer_workbench",
 ]
 
 [tool.coverage.report]

@@ -1,0 +1,109 @@
+schema_version: "0.1"
+id: hcr_ctl
+name: Cell Types & Learning - multi-round HCR
+description: >
+  Multi-round HCR of the same cortical tissue. Each round images different genes in a
+  separate session and is processed into its own fused volume. Cells are segmented once,
+  in R1; round-to-round registration warps R1's masks into every other round, so a cell_id
+  (R1's label) identifies the same cell in every round. Per-round centroids come from each
+  round's cell-by-gene table.
+owners: ["@mattjdavis"]
+variables: [round, wavelength]
+defaults:
+  wavelength: "405"            # reference channel for grid lookups (registration uses 405)
+
+discovery:
+  adapter: ophys_mfish_catalog   # AllenNeuralDynamics/ophys-mfish-dataset-catalog, mice/<mouse>.json
+  key: mouse
+  fields: [rounds, derived_assets]
+
+assets:
+  round_root: "s3://aind-open-data/{rounds[round]}"
+  processing_manifest:
+    path: "{round_root}/processing_manifest.json"
+    kind: json
+    description: Per-round manifest; gene_dict maps wavelength -> gene.
+  pipeline_view:
+    path: "{round_root}/fused_ng.json"
+    kind: json
+    description: Neuroglancer state written by the processing pipeline; the seed for hcr.pipeline.
+  fused_channel:
+    path: "{round_root}/image_tile_fusing/fused/channel_{wavelength}.zarr"
+    kind: image
+    format: ome_zarr
+    description: Fused intensity volume per wavelength; OME-Zarr, axes t,c,z,y,x, levels 0-6.
+  mask:
+    path: "{round_root}/cell_body_segmentation/segmentation_mask.zarr/0"
+    kind: segmentation
+    format: zarr
+    grid: {asset: fused_channel, level: 0}
+    description: >
+      Cell labels (label = R1 cell_id) on this round's level-0 grid. In R1 it is the
+      segmentation; in other rounds it is R1's mask warped by round-to-round registration.
+      Bare zarr v2 array (uint32, chunks 128^3) with no OME metadata, hence `grid`.
+  mask_l2:
+    path: "{round_root}/cell_body_segmentation/segmentation_mask_orig_res.zarr"
+    kind: segmentation
+    format: zarr
+    grid: {asset: fused_channel, level: 2}
+    description: >
+      The same labels on the level-2 grid (4x coarser in XY). Use for overviews. Layout
+      differs by round (R1: bare array; warped rounds: OME group with '0'). Older
+      processing names it segmentation_mask_transformed_level_2.zarr in rounds 2+.
+
+labels:
+  gene:
+    asset: processing_manifest
+    json_path: "gene_dict.{wavelength}.gene"
+
+coordinates:
+  units: um
+  axes: [t, c, z, y, x]
+  voxel_size_from: ome_zarr
+
+entities:
+  cell:
+    key: [cell_id]
+    table: cell_centroids
+    label_asset: mask
+    centroid: [z, y, x]
+    description: >
+      One segmented cell, identified by its R1 label in every round. Its centroid differs per
+      round (each round has its own space), so recipes read it per round.
+
+tables:
+  cell_centroids:
+    path: "{round_root}/image_spot_spectral_unmixing/unmixed_cell_by_gene.csv"
+    format: csv
+    columns: [cell_id, gene, spot_count, volume, z, y, x]
+    coordinates:
+      units: voxel
+      grid: {asset: fused_channel, level: 0}
+    description: >
+      Per-round cell-by-gene table, one row per (cell, gene). z/y/x are the cell centroid in
+      this round's level-0 voxels (verified against the masks). Ignore the *_centroid columns:
+      they do not index the masks. Cells without spots in a round are absent.
+  roi_quality:
+    path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_roi_quality_proba.parquet"
+    format: parquet
+    columns: [hcr_id, p_bad, p_bad_ok, p_good, p_merged]
+    description: >
+      3D ROI classifier probabilities per R1 cell (hcr_id = cell_id). Code Ocean data asset,
+      not public S3.
+  roi_features:
+    path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_features_all.parquet"
+    format: parquet
+    columns: [hcr_id, volume_um3_raw, equivalent_diameter_um_raw, sphericity_raw]
+    description: 112 morphology and 405-intensity features per R1 cell on the level-2 grid.
+
+transforms:
+  r1_to_round:
+    pending: true
+    kind: affine+displacement_field
+    reference: R1
+    description: >
+      Round-to-round registration (capsule "HCR R2R bigstream kickoff"): RANSAC affine on
+      405 interest points at level 4, deformable B-spline, then affine refinement at level 2,
+      composed into a displacement field (transform.zarr, float64 [z,y,x,3] on a level-4 grid).
+      Saved in the capsule's results, not the processed assets. Neuroglancer cannot apply it;
+      the published product is the warped mask in each round.

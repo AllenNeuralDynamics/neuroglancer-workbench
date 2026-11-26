@@ -1,0 +1,93 @@
+"""Registry of recipe building blocks and the arguments each accepts.
+
+Rendering is implemented per block in the recipe engine; this registry is what tier-1
+validation checks recipes against, so the two must stay in sync.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class BlockSpec:
+    """Arguments accepted by one building block.
+
+    Attributes
+    ----------
+    required : frozenset[str]
+        Arguments that must be present.
+    optional : frozenset[str]
+        Arguments that may be present.
+    refs : dict[str, str]
+        Arguments whose literal value names a pack object: ``asset``, ``table``,
+        ``transform``, ``preset`` or ``review``.
+    steps : frozenset[str]
+        Arguments holding nested lists of steps.
+    preset_kind : str or None
+        Kind of preset the block's ``preset`` argument must name.
+    """
+
+    required: frozenset[str] = frozenset()
+    optional: frozenset[str] = frozenset()
+    refs: dict[str, str] = field(default_factory=dict)
+    steps: frozenset[str] = frozenset()
+    preset_kind: str | None = None
+
+    @property
+    def allowed(self) -> frozenset[str]:
+        """All argument names the block accepts.
+
+        Returns
+        -------
+        frozenset[str]
+            Union of required and optional arguments.
+        """
+        return self.required | self.optional
+
+
+BLOCKS: dict[str, BlockSpec] = {
+    "image_channels": BlockSpec(
+        required=frozenset({"asset"}),
+        optional=frozenset({
+            "round",
+            "wavelengths",
+            "genes",
+            "preset",
+            "visible",
+            "label",
+            "transform",
+        }),
+        refs={"asset": "asset", "preset": "preset", "transform": "transform"},
+        preset_kind="image",
+    ),
+    "segmentation": BlockSpec(
+        required=frozenset({"asset"}),
+        optional=frozenset({"round", "select", "preset", "visible", "name", "transform"}),
+        refs={"asset": "asset", "preset": "preset", "transform": "transform"},
+        preset_kind="segmentation",
+    ),
+    "annotations_from_table": BlockSpec(
+        required=frozenset({"table", "name"}),
+        optional=frozenset({"where", "centroid", "color", "color_by", "properties", "preset"}),
+        refs={"table": "table", "preset": "preset"},
+        preset_kind="annotation",
+    ),
+    "view": BlockSpec(
+        optional=frozenset({"center", "zoom_um", "layout", "orientation", "preset"}),
+        refs={"preset": "preset"},
+        preset_kind="view",
+    ),
+    "panel": BlockSpec(
+        required=frozenset({"layers"}),
+        optional=frozenset({"title", "view", "link"}),
+        steps=frozenset({"layers"}),
+    ),
+    "layout": BlockSpec(required=frozenset({"type"}), optional=frozenset({"max_cols"})),
+    "for_each": BlockSpec(required=frozenset({"var", "in", "do"}), steps=frozenset({"do"})),
+    "review_layer": BlockSpec(
+        required=frozenset({"schema"}),
+        optional=frozenset({"name"}),
+        refs={"schema": "review"},
+    ),
+}

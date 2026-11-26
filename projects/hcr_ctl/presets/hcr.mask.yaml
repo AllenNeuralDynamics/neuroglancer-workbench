@@ -1,0 +1,7 @@
+id: hcr.mask
+kind: segmentation
+extends: base.segmentation
+description: Cell mask for HCR rounds - only selected cells shown, lightly tinted over the channels.
+settings:
+  selected_alpha: 0.3
+  name: "{round} cells"

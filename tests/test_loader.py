@@ -1,0 +1,205 @@
+"""Tests for pack loading and cross-file validation (contract tier 1)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from neuroglancer_workbench.packs import PackValidationError, discover_packs, load_pack, loader
+from neuroglancer_workbench.packs.models import ProjectSpec
+
+REPO_PROJECTS = Path(__file__).parents[1] / "projects"
+
+
+def _set(files: dict[str, Any], dotted: str, value: Any) -> None:  # noqa: ANN401
+    """Set a nested value; the first part names the file, the rest index into it.
+
+    Parameters
+    ----------
+    files : dict[str, Any]
+        Pack files to mutate.
+    dotted : str
+        ``"<file>|key.key.0.key"``.
+    value : Any
+        New value.
+    """
+    file, _, path = dotted.partition("|")
+    node = files[file]
+    parts = path.split(".")
+    for part in parts[:-1]:
+        node = node[int(part)] if isinstance(node, list) else node[part]
+    last = parts[-1]
+    if isinstance(node, list):
+        node[int(last)] = value
+    else:
+        node[last] = value
+
+
+P = "project.yaml"
+R = "recipes/view.yaml"
+
+# (mutation, expected fragment of one reported issue)
+CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
+    (lambda f: f.update({P: "a: ["}), "invalid YAML"),
+    (lambda f: f.update({P: "- a\n"}), "expected a mapping"),
+    (lambda f: f.pop(P), "file not found"),
+    (lambda f: _set(f, f"{P}|asets", {}), "asets"),
+    (lambda f: _set(f, f"{R}|id", "other"), "must match the file name"),
+    (lambda f: _set(f, f"{R}|status", "bogus"), "recipes/view.yaml: status"),
+    (lambda f: _set(f, "presets/demo.image.yaml|extends", "nope"), "unknown preset 'nope'"),
+    (
+        lambda f: f.update({
+            "presets/a.yaml": {"id": "a", "kind": "image", "extends": "b"},
+            "presets/b.yaml": {"id": "b", "kind": "image", "extends": "a"},
+        }),
+        "loops",
+    ),
+    (lambda f: _set(f, "presets/demo.image.yaml|extends", "base.segmentation"), "different kind"),
+    (lambda f: f.update({"presets/base.x.yaml": {"id": "base.x", "kind": "image"}}), "reserved"),
+    (lambda f: _set(f, f"{P}|assets.img.path", "{nope}/x"), "unknown template field(s) ['nope']"),
+    (
+        lambda f: _set(f, f"{P}|assets.root", "s3://b/{rounds[zz]}"),
+        "unknown index variable(s) ['zz']",
+    ),
+    (lambda f: _set(f, f"{P}|assets.img.path", "{root"), "before end of string"),
+    (lambda f: _set(f, f"{P}|assets.img.path", "{0}/x"), "positional or empty field"),
+    (lambda f: _set(f, f"{P}|assets.img.path", "{img}/x"), "refers back to itself"),
+    (lambda f: _set(f, f"{P}|assets.seg.voxel_size", {"q": 1.0}), "assets.seg.voxel_size"),
+    (lambda f: _set(f, f"{P}|labels.gene.asset", "img"), "is not a json asset"),
+    (lambda f: _set(f, f"{P}|coordinates.voxel_size", {"q": 1.0}), "coordinates.voxel_size"),
+    (lambda f: _set(f, f"{P}|tables.cells.path", "{nope}"), "tables.cells.path"),
+    (lambda f: _set(f, f"{P}|entities.thing.table", "nope"), "unknown table 'nope'"),
+    (lambda f: _set(f, f"{P}|entities.cell.label_asset", "img"), "is not a segmentation asset"),
+    (lambda f: _set(f, f"{P}|entities.group.members_of", "nope"), "unknown entity 'nope'"),
+    (lambda f: _set(f, f"{P}|entities.cell.centroid", ["x", "y", "w"]), "columns ['w']"),
+    (lambda f: _set(f, f"{R}|requires", ["tables.nope"]), "unknown input 'tables.nope'"),
+    (lambda f: _set(f, f"{R}|requires", ["assets.img"]), "unknown input 'assets.img'"),
+    (lambda f: _set(f, f"{R}|requires", ["entities.group"]), "which is pending"),
+    (lambda f: _set(f, f"{R}|params.preset.choices", ["x"]), "default is not one of the choices"),
+    (lambda f: f[R]["build"].append({"block": "nope"}), "unknown or missing block"),
+    (lambda f: _set(f, f"{R}|build.1.do", ["x"]), "unknown or missing block"),
+    (lambda f: f[R]["build"].append({"block": "layout"}), "missing argument(s) ['type']"),
+    (lambda f: _set(f, f"{R}|build.4.extra", 1), "unknown argument(s) ['extra']"),
+    (
+        lambda f: f[R]["build"].append({"block": "for_each", "var": "r", "in": "x", "do": "x"}),
+        "expected a list of steps",
+    ),
+    (lambda f: _set(f, f"{R}|build.0.asset", "nope"), "unknown asset 'nope'"),
+    (
+        lambda f: f[R]["params"].update({"preset": {"type": "str", "default": "nope"}}),
+        "unknown preset 'nope'",
+    ),
+    (lambda f: _set(f, f"{R}|build.2.schema", "nope"), "unknown review 'nope'"),
+    (lambda f: _set(f, f"{R}|build.0.round", "{nope}"), "unknown template field(s) ['nope']"),
+    (
+        lambda f: _set(f, f"{R}|build.1.do.0.view.center", "{entity.cell.centroids[zz]}"),
+        "unknown index variable(s) ['zz']",
+    ),
+    # Review findings: preset kinds, param choices, pending inputs used without `requires`,
+    # entity references and loop variable names.
+    (lambda f: _set(f, f"{R}|build.3.preset", "base.view"), "this block needs 'annotation'"),
+    (
+        lambda f: _set(f, f"{R}|params.preset.choices", ["demo.image", "nope"]),
+        "unknown preset 'nope'",
+    ),
+    (
+        lambda f: f[R]["build"].append({
+            "block": "annotations_from_table",
+            "table": "groups",
+            "name": "g",
+        }),
+        "uses pending tables.groups",
+    ),
+    (
+        lambda f: _set(f, f"{R}|build.1.do.0.layers.0.select", "{entity.nope.id}"),
+        "unknown entity 'nope'",
+    ),
+    (
+        lambda f: _set(f, f"{R}|build.1.do.0.view.center", "{entity.group.centroid}"),
+        "uses pending entities.group",
+    ),
+    (lambda f: _set(f, f"{R}|build.1.var", 5), "must be a plain name"),
+    (lambda f: _set(f, f"{R}|build.1.var", "entity"), "must be a plain name"),
+    # Grids, table coordinates, variable defaults and affine-only layer transforms.
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "nope"), "'nope' is not another image"),
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "seg2"), "'seg2' is not another image"),
+    (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "meta"), "'meta' is not another image"),
+    (
+        lambda f: _set(f, f"{P}|tables.cells.coordinates.grid.asset", "meta"),
+        "tables.cells.coordinates.grid",
+    ),
+    (lambda f: _set(f, f"{P}|defaults", {"nope": "x"}), "defaults: ['nope'] not in variables"),
+    (
+        lambda f: _set(f, f"{P}|transforms.to_ref.kind", "displacement_field"),
+        "Neuroglancer layers only apply affine",
+    ),
+]
+
+
+def test_minimal_pack_loads(
+    pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """The fixture pack is valid and presets resolve through ``base.``."""
+    pack = load_pack(write_pack(pack_files))
+    assert set(pack.recipes) == {"view"}
+    settings = pack.resolve_preset("demo.image")
+    assert settings["contrast"] == {"method": "fixed", "range": [1, 2]}
+    assert settings["blend"] == "additive"
+    assert pack.get_preset("base.view").kind == "view"
+    with pytest.raises(KeyError):
+        pack.get_preset("nope")
+
+
+@pytest.mark.parametrize(("mutate", "expected"), CASES, ids=[c[1] for c in CASES])
+def test_issue_reported(
+    pack_files: dict[str, Any],
+    write_pack: Callable[[dict[str, Any]], Path],
+    mutate: Callable[[dict[str, Any]], None],
+    expected: str,
+) -> None:
+    """Each mutation is reported with a message naming the problem."""
+    mutate(pack_files)
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(pack_files))
+    assert any(expected in issue for issue in err.value.issues), err.value.issues
+    assert "issue(s)" in str(err.value)
+
+
+def test_base_presets_must_not_extend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Engine presets are roots of inheritance chains."""
+    (tmp_path / "x.yaml").write_text(
+        yaml.safe_dump({"id": "x", "kind": "image", "extends": "y"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(loader, "BASE_PRESETS_DIR", tmp_path)
+    with pytest.raises(PackValidationError, match="must not extend"):
+        loader.load_base_presets()
+
+
+def test_discover_packs(
+    pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """Only directories holding a project.yaml are packs."""
+    root = write_pack(pack_files)
+    (root.parent / "not_a_pack").mkdir()
+    assert discover_packs(root.parent) == [root]
+
+
+def test_asset_shorthand_only_for_mappings() -> None:
+    """A non-mapping ``assets`` value is left for pydantic to reject."""
+    with pytest.raises(ValidationError):
+        ProjectSpec.model_validate({"assets": ["x"]})
+
+
+def test_hcr_ctl_pack() -> None:
+    """The shipped HCR pack loads; recipes waiting on unpublished inputs are pending."""
+    pack = load_pack(REPO_PROJECTS / "hcr_ctl")
+    ready = {r.id for r in pack.recipes.values() if r.status == "ready"}
+    assert ready == {"round_view", "review_round", "cell", "cell_passport", "cell_annotations"}
+    assert pack.project.assets["mask_l2"].grid.level == 2
+    assert pack.resolve_preset("hcr.default")["color_by_wavelength"]["488"] == "#2E8B57"
+    assert pack.resolve_preset("hcr.pipeline")["contrast"]["range"] == [90, 1200]

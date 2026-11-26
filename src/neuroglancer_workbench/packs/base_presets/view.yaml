@@ -1,0 +1,8 @@
+id: view
+kind: view
+description: Default camera and viewer chrome.
+settings:
+  layout: xy
+  show_scale_bar: true
+  show_axis_lines: false
+  show_default_annotations: false

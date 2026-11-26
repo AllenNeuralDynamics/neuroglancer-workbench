@@ -1,0 +1,9 @@
+id: segmentation
+kind: segmentation
+description: Label volume showing only selected segments, semi-transparent over images.
+settings:
+  selected_alpha: 0.35
+  not_selected_alpha: 0.0
+  hide_unselected: true
+  meshes: false
+  visible: true
