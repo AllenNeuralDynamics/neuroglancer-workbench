@@ -1,0 +1,848 @@
+"""Tests for the recipe engine, rendering a synthetic pack from an in-memory data source."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import numcodecs
+import numpy as np
+import pytest
+
+from neuroglancer_workbench.engine import EngineError, discovery, render_recipe, zarr
+from neuroglancer_workbench.engine.context import RenderContext, _Namespace
+from neuroglancer_workbench.engine.layers import Builder, Panel, run_steps
+from neuroglancer_workbench.engine.render import coerce_params
+from neuroglancer_workbench.engine.sources import (
+    DirSource,
+    HttpSource,
+    SourceError,
+    default_cache_dir,
+    local_path,
+    read_json,
+)
+from neuroglancer_workbench.engine.state import assemble, panel_layout, state_url
+from neuroglancer_workbench.packs import Pack, load_pack
+from neuroglancer_workbench.packs.models import DiscoverySpec, RecipeSpec
+from neuroglancer_workbench.packs.templates import TemplateError, lookup
+from tests.conftest import write_files
+
+GENES = {"r1": {"405": "Rn28s", "488": "GFP", "561": "Slc"}, "r2": {"405": "Rn28s", "594": "Tac"}}
+CELLS = {
+    "r1": "cell_id,z,y,x,n,tag\n1,2,4,6,3,a\n1,2,4,6,5,a\n2,0,0,0,1,b\n",
+    "r2": "cell_id,z,y,x,n,tag\n1,4,8,12,2,a\n",
+}
+
+
+class MemorySource:
+    """A data source backed by a dict of URL -> bytes."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        """Store the files."""
+        self.files = files
+
+    def read_bytes(self, url: str) -> bytes:
+        """Return a stored file.
+
+        Parameters
+        ----------
+        url : str
+            URL.
+
+        Returns
+        -------
+        bytes
+            Content.
+
+        Raises
+        ------
+        SourceError
+            If the URL isn't stored.
+        """
+        if url not in self.files:
+            raise SourceError(f"missing {url}")
+        return self.files[url]
+
+
+def ome(levels: int = 2, unit: str = "micrometer") -> dict[str, Any]:
+    """Return OME-Zarr ``.zattrs`` with z = 2, y = x = 0.5 (doubling in XY per level).
+
+    Parameters
+    ----------
+    levels : int
+        Number of pyramid levels.
+    unit : str
+        Space unit.
+
+    Returns
+    -------
+    dict[str, Any]
+        Parsed ``.zattrs``.
+    """
+    axes = [{"name": "t", "type": "time"}, {"name": "c", "type": "channel"}]
+    axes += [{"name": a, "type": "space", "unit": unit} for a in "zyx"]
+    datasets = [
+        {
+            "path": str(i),
+            "coordinateTransformations": [
+                {"type": "scale", "scale": [1, 1, 2.0, 0.5 * 2**i, 0.5 * 2**i]}
+            ],
+        }
+        for i in range(levels)
+    ]
+    return {"multiscales": [{"axes": axes, "datasets": datasets}]}
+
+
+def chunk_files(
+    array_url: str, values: np.ndarray, compressor: dict | None, filters: list | None
+) -> dict:
+    """Encode one zarr v2 chunk (the whole array) and its ``.zarray``.
+
+    Parameters
+    ----------
+    array_url : str
+        Array URL.
+    values : np.ndarray
+        Data, shape (1, 1, 4, 4, 4).
+    compressor : dict or None
+        numcodecs compressor config.
+    filters : list or None
+        numcodecs filter configs.
+
+    Returns
+    -------
+    dict
+        URL -> bytes.
+    """
+    data = values.tobytes()
+    for spec in filters or []:
+        data = numcodecs.get_codec(spec).encode(data)
+    if compressor:
+        data = numcodecs.get_codec(compressor).encode(data)
+    meta = {
+        "shape": list(values.shape),
+        "chunks": list(values.shape),
+        "dtype": "<u2",
+        "compressor": compressor,
+        "filters": filters,
+        "dimension_separator": "/",
+    }
+    return {
+        f"{array_url}/.zarray": json.dumps(meta).encode(),
+        f"{array_url}/0/0/0/0/0": bytes(data),
+    }
+
+
+def data_files() -> dict[str, bytes]:
+    """Return the synthetic dataset: two rounds, manifests, stores, a chunk and tables.
+
+    Returns
+    -------
+    dict[str, bytes]
+        URL -> bytes.
+    """
+    files: dict[str, bytes] = {}
+    for r, genes in GENES.items():
+        root = f"s3://b/{r}"
+        files[f"{root}/manifest.json"] = json.dumps({"genes": genes}).encode()
+        files[f"{root}/cells.csv"] = CELLS[r].encode()
+        for w in genes:
+            files[f"{root}/ch_{w}.zarr/.zattrs"] = json.dumps(ome()).encode()
+    files["s3://b/r1/probe.zarr/.zattrs"] = json.dumps(ome()).encode()
+    values = np.arange(64, dtype="<u2").reshape(1, 1, 4, 4, 4)
+    files.update(chunk_files("s3://b/r1/ch_488.zarr/1", values, {"id": "zlib", "level": 1}, None))
+    return files
+
+
+def eng_pack_files() -> dict[str, Any]:
+    """Return the files of the engine test pack.
+
+    Returns
+    -------
+    dict[str, Any]
+        Relative path -> content.
+    """
+    return {
+        "project.yaml": {
+            "schema_version": "0.1",
+            "id": "eng",
+            "name": "Engine",
+            "description": "Engine tests.",
+            "variables": ["round", "wavelength"],
+            "defaults": {"wavelength": "405"},
+            "discovery": {
+                "adapter": "static",
+                "key": "dataset",
+                "fields": ["rounds"],
+                "options": {
+                    "records": {"d1": {"rounds": {"R1": "r1", "R2": "r2"}}, "bad": {"rounds": 5}}
+                },
+            },
+            "domains": {
+                "round": {"discovery": "rounds"},
+                "wavelength": {"asset": "manifest", "json_path": "genes"},
+            },
+            "assets": {
+                "root": "s3://b/{rounds[round]}",
+                "manifest": {"path": "{root}/manifest.json", "kind": "json"},
+                "fused": {
+                    "path": "{root}/ch_{wavelength}.zarr",
+                    "kind": "image",
+                    "format": "ome_zarr",
+                },
+                "mask": {
+                    "path": "{root}/mask.zarr/0",
+                    "kind": "segmentation",
+                    "format": "zarr",
+                    "grid": {"asset": "fused", "level": 0},
+                },
+                "probe": {"path": "{root}/probe.zarr", "kind": "segmentation", "format": "zarr"},
+                "vox": {
+                    "path": "{root}/vox.zarr",
+                    "kind": "segmentation",
+                    "format": "zarr",
+                    "voxel_size": {"x": 2.0, "y": 2.0, "z": 3.0},
+                },
+            },
+            "labels": {"gene": {"asset": "manifest", "json_path": "genes.{wavelength}"}},
+            "coordinates": {
+                "units": "um",
+                "axes": ["t", "c", "z", "y", "x"],
+                "voxel_size_from": "ome_zarr",
+            },
+            "entities": {
+                "cell": {
+                    "key": ["cell_id"],
+                    "table": "cells",
+                    "label_asset": "mask",
+                    "centroid": ["z", "y", "x"],
+                }
+            },
+            "tables": {
+                "cells": {
+                    "path": "{root}/cells.csv",
+                    "format": "csv",
+                    "columns": ["cell_id", "z", "y", "x", "n", "tag"],
+                    "coordinates": {"units": "voxel", "grid": {"asset": "fused", "level": 0}},
+                },
+                "cells_um": {"path": "{root}/cells.csv", "format": "csv"},
+                "feats": {"path": "{root}/f.parquet", "format": "parquet"},
+                "later": {"pending": True, "format": "csv"},
+            },
+        },
+        "presets/eng.image.yaml": {
+            "id": "eng.image",
+            "kind": "image",
+            "extends": "base.image",
+            "settings": {
+                "colors": {"488": "#00ff00"},
+                "hidden_channels": ["405"],
+                "label": "{round} {gene}",
+                "contrast": {
+                    "method": "percentile",
+                    "low": 0,
+                    "high": 100,
+                    "fallback_range": [0, 10],
+                },
+            },
+        },
+        "presets/eng.fixed.yaml": {
+            "id": "eng.fixed",
+            "kind": "image",
+            "extends": "base.image",
+            "settings": {"contrast": {"method": "fixed", "range": [1, 2]}},
+        },
+        "presets/eng.view.yaml": {
+            "id": "eng.view",
+            "kind": "view",
+            "extends": "base.view",
+            "settings": {"show_axis_lines": True},
+        },
+        "reviews/quality.yaml": {
+            "id": "quality",
+            "description": "Quality.",
+            "geometry": ["box"],
+            "fields": {
+                "ok": {"type": "enum", "values": ["yes", "no"]},
+                "flag": {"type": "bool"},
+                "score": {"type": "float"},
+                "count": {"type": "int"},
+                "note": {"type": "str"},
+            },
+        },
+        "recipes/passport.yaml": {
+            "id": "passport",
+            "description": "A cell across rounds.",
+            "requires": ["entities.cell"],
+            "params": {
+                "dataset": {"type": "str"},
+                "cell_id": {"type": "int"},
+                "rounds": {"type": "list[str]", "default": []},
+                "genes": {"type": "list[str]", "default": []},
+            },
+            "build": [
+                {
+                    "block": "for_each",
+                    "var": "round",
+                    "in": "{rounds}",
+                    "do": [
+                        {
+                            "block": "panel",
+                            "title": "{round}",
+                            "layers": [
+                                {
+                                    "block": "image_channels",
+                                    "asset": "fused",
+                                    "genes": "{genes}",
+                                    "preset": "eng.image",
+                                },
+                                {"block": "segmentation", "asset": "mask", "select": "{cell_id}"},
+                            ],
+                            "view": {"center": "{entity.cell.centroid}", "zoom_um": 40},
+                            "link": {"zoom": "linked", "position": "unlinked"},
+                        }
+                    ],
+                },
+                {"block": "layout", "type": "grid", "max_cols": 1},
+            ],
+            "examples": [{"dataset": "d1", "cell_id": 1}],
+        },
+        "recipes/overview.yaml": {
+            "id": "overview",
+            "description": "One round.",
+            "status": "draft",
+            "params": {
+                "dataset": {"type": "str"},
+                "round": {"type": "str", "default": "R1"},
+                "wavelengths": {"type": "list[str]", "default": ["488"]},
+                "preset": {
+                    "type": "str",
+                    "default": "eng.fixed",
+                    "choices": ["eng.fixed", "eng.image"],
+                },
+            },
+            "build": [
+                {
+                    "block": "image_channels",
+                    "asset": "fused",
+                    "round": "{round}",
+                    "wavelengths": "{wavelengths}",
+                    "preset": "{preset}",
+                },
+                {
+                    "block": "segmentation",
+                    "asset": "mask",
+                    "round": "{round}",
+                    "visible": False,
+                    "name": "cells",
+                },
+                {"block": "segmentation", "asset": "probe"},
+                {"block": "segmentation", "asset": "vox"},
+                {"block": "review_layer", "schema": "quality"},
+                {
+                    "block": "annotations_from_table",
+                    "table": "cells",
+                    "name": "pts",
+                    "centroid": ["z", "y", "x"],
+                    "unique_by": ["cell_id"],
+                    "properties": ["n"],
+                },
+                {
+                    "block": "view",
+                    "preset": "eng.view",
+                    "center": [1.0, 2.0, 3.0],
+                    "zoom_um": 100,
+                    "orientation": "xy-3d",
+                },
+            ],
+        },
+    }
+
+
+@pytest.fixture
+def pack(tmp_path: Path) -> Pack:
+    """Load the engine test pack.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest temporary directory.
+
+    Returns
+    -------
+    Pack
+        The pack.
+    """
+    return load_pack(write_files(tmp_path / "eng", eng_pack_files()))
+
+
+@pytest.fixture
+def source() -> MemorySource:
+    """Return the synthetic dataset.
+
+    Returns
+    -------
+    MemorySource
+        In-memory source.
+    """
+    return MemorySource(data_files())
+
+
+@pytest.fixture
+def ctx(pack: Pack, source: MemorySource) -> RenderContext:
+    """Return a context for round R1 of dataset d1.
+
+    Parameters
+    ----------
+    pack : Pack
+        Engine pack.
+    source : MemorySource
+        Dataset.
+
+    Returns
+    -------
+    RenderContext
+        The context.
+    """
+    record = {"rounds": {"R1": "r1", "R2": "r2"}}
+    return RenderContext(
+        pack, source, record, {"dataset": "d1", "round": "R1", "wavelength": "405"}
+    )
+
+
+# --- rendering whole recipes ---------------------------------------------------------------
+
+
+def test_passport_renders_one_panel_per_round(pack: Pack, source: MemorySource) -> None:
+    """Each round gets a panel centred on the cell there; layer names stay unique."""
+    view = render_recipe(pack, "passport", {"dataset": "d1", "cell_id": "1"}, source, "https://ng/")
+    names = [layer["name"] for layer in view.state["layers"]]
+    assert names == ["R1 Rn28s", "R1 GFP", "R1 Slc", "mask", "R2 Rn28s", "R2 Tac", "mask (2)"]
+    r1 = view.state["layers"][1]
+    assert r1["source"] == "zarr://s3://b/r1/ch_488.zarr"
+    assert r1["shaderControls"]["normalized"]["range"] == [1.0, 63.0]
+    assert '"#00ff00"' in r1["shader"]
+    assert view.state["layers"][0]["visible"] is False
+    mask = view.state["layers"][3]
+    assert mask["segments"] == ["1"]
+    assert mask["source"]["transform"]["inputDimensions"]["d4"] == [0.5e-6, "m"]
+    # R1 centroid: level-0 voxel (z2, y4, x6) -> (v + 0.5) * (2, 0.5, 0.5) µm, as x, y, z.
+    assert view.state["position"] == [3.25, 2.25, 5.0, 0.5, 0.5]
+    assert list(view.state["dimensions"]) == ["x", "y", "z", "c", "t"]
+    rows = view.state["layout"]["children"]
+    assert [row["children"][0]["position"]["value"][:3] for row in rows] == [
+        [3.25, 2.25, 5.0],
+        [6.25, 4.25, 9.0],
+    ]
+    assert view.url.startswith("https://ng/#!%7B")
+    assert view.ran_with["params"]["rounds"] == []
+    assert any("fallback range [0, 10]" in w for w in view.warnings)
+
+
+def test_passport_filters_genes_and_warns_for_absent_cells(
+    pack: Pack, source: MemorySource
+) -> None:
+    """A cell missing from a round leaves that panel uncentred; genes filter channels."""
+    params = {"dataset": "d1", "cell_id": 2, "rounds": "R2,R1", "genes": ["GFP"]}
+    view = render_recipe(pack, "passport", params, source)
+    assert [layer["name"] for layer in view.state["layers"]] == ["mask", "R1 GFP", "mask (2)"]
+    assert view.state["position"][:3] == [0.25, 0.25, 1.0]
+    assert any("{'cell_id': 2} not found" in w for w in view.warnings)
+
+
+def test_overview_renders_single_view(pack: Pack, source: MemorySource) -> None:
+    """Sources, review and annotation layers, camera and chrome of a single-panel view."""
+    view = render_recipe(pack, "overview", {"dataset": "d1"}, source)
+    layers = {layer["name"]: layer for layer in view.state["layers"]}
+    assert list(layers) == ["488", "cells", "probe", "vox", "quality review", "pts"]
+    assert layers["488"]["shaderControls"]["normalized"]["range"] == [1, 2]
+    assert layers["cells"]["visible"] is False
+    assert layers["probe"]["source"] == "zarr://s3://b/r1/probe.zarr"
+    assert layers["vox"]["source"]["transform"]["outputDimensions"]["z"] == [3e-6, "m"]
+    review = layers["quality review"]
+    assert review["tool"] == "annotateBoundingBox"
+    assert [p["type"] for p in review["annotationProperties"]] == [
+        "uint8",
+        "uint8",
+        "float32",
+        "int32",
+    ]
+    pts = layers["pts"]
+    assert [a["id"] for a in pts["annotations"]] == ["1", "2"]
+    assert pts["annotations"][0]["props"] == [3.0]
+    state = view.state
+    assert state["position"] == [1.0, 2.0, 3.0, 0.5, 0.5]
+    assert state["crossSectionScale"] == 0.125
+    assert state["projectionScale"] == 400
+    assert state["layout"] == "xy-3d"
+    assert (state["showScaleBar"], state["showAxisLines"], state["showDefaultAnnotations"]) == (
+        True,
+        True,
+        False,
+    )
+    assert "recipe 'overview' has status 'draft'" in view.warnings
+    assert any("'note' is text" in w for w in view.warnings)
+
+
+def test_render_errors(pack: Pack, source: MemorySource) -> None:
+    """Unknown recipes and unreadable datasets raise EngineError naming the recipe."""
+    with pytest.raises(EngineError, match="unknown recipe 'nope'"):
+        render_recipe(pack, "nope", {}, source)
+    with pytest.raises(EngineError, match="overview: no record 'zz'"):
+        render_recipe(pack, "overview", {"dataset": "zz"}, source)
+
+
+# --- parameters ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "expected"),
+    [
+        ("bool", "Yes", True),
+        ("bool", "0", False),
+        ("bool", True, True),
+        ("int", "3", 3),
+        ("float", "2.5", 2.5),
+        ("str", 5, "5"),
+        ("list[int]", "1, 2,", [1, 2]),
+        ("list[float]", [1, "2"], [1.0, 2.0]),
+    ],
+)
+def test_params_are_coerced(kind: str, value: object, expected: object) -> None:
+    """Command-line strings become typed values; lists may be comma-separated."""
+    recipe = RecipeSpec.model_validate({
+        "id": "r",
+        "description": "d",
+        "build": [{}],
+        "params": {"p": {"type": kind}},
+    })
+    assert coerce_params(recipe, {"p": value}) == {"p": expected}
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "message"),
+    [
+        ("bool", "maybe", "expected true/false"),
+        ("int", True, "expected int"),
+        ("int", "2.5", "expected int"),
+        ("float", None, "expected float"),
+        ("list[str]", 5, "expected a list"),
+    ],
+)
+def test_bad_params_are_rejected(kind: str, value: object, message: str) -> None:
+    """Values that can't be read as the declared type are rejected."""
+    recipe = RecipeSpec.model_validate({
+        "id": "r",
+        "description": "d",
+        "build": [{}],
+        "params": {"p": {"type": kind}},
+    })
+    with pytest.raises(EngineError, match=message):
+        coerce_params(recipe, {"p": value})
+
+
+def test_param_presence_and_choices() -> None:
+    """Unknown, missing and out-of-choice parameters are rejected; defaults fill in."""
+    params = {"a": {"type": "str"}, "b": {"type": "str", "default": "x", "choices": ["x", "y"]}}
+    recipe = RecipeSpec.model_validate({
+        "id": "r",
+        "description": "d",
+        "build": [{}],
+        "params": params,
+    })
+    assert coerce_params(recipe, {"a": "1"}) == {"a": "1", "b": "x"}
+    with pytest.raises(EngineError, match="unknown parameter"):
+        coerce_params(recipe, {"a": "1", "c": 2})
+    with pytest.raises(EngineError, match="missing required parameter 'a'"):
+        coerce_params(recipe, {})
+    with pytest.raises(EngineError, match="not one of"):
+        coerce_params(recipe, {"a": "1", "b": "z"})
+
+
+# --- context -------------------------------------------------------------------------------
+
+
+def test_context_voxel_sizes(ctx: RenderContext) -> None:
+    """Voxel size comes from a grid, an explicit size, OME metadata or the project."""
+    assert ctx.asset_voxel_size("mask") == {"z": 2.0, "y": 0.5, "x": 0.5}
+    assert ctx.asset_voxel_size("vox") == {"x": 2.0, "y": 2.0, "z": 3.0}
+    assert ctx.asset_voxel_size("fused") == {"z": 2.0, "y": 0.5, "x": 0.5}
+    with pytest.raises(EngineError, match="'probe': no voxel size"):
+        ctx.asset_voxel_size("probe")
+    coords = ctx.project.coordinates.model_copy(
+        update={"voxel_size": {"x": 1.0, "y": 1.0, "z": 1.0}}
+    )
+    ctx.project = ctx.project.model_copy(update={"coordinates": coords})
+    assert ctx.asset_voxel_size("probe") == {"x": 1.0, "y": 1.0, "z": 1.0}
+
+
+def test_context_domains_and_labels(ctx: RenderContext) -> None:
+    """Domains list a variable's values; missing labels are None."""
+    assert ctx.domain("round") == ["R1", "R2"]
+    assert ctx.domain("wavelength") == ["405", "488", "561"]
+    assert ctx.with_vars(wavelength="999").label("gene") is None
+    with pytest.raises(EngineError, match="no domain for variable 'gene'"):
+        ctx.domain("gene")
+    ctx.record = {"rounds": 5}
+    with pytest.raises(EngineError, match="not a mapping or list"):
+        ctx.domain("round")
+
+
+def test_context_tables(ctx: RenderContext) -> None:
+    """Tables are filtered, converted to µm, and unsupported ones are explained."""
+    assert len(ctx.table_rows("cells", {"cell_id": [1, 2]})) == 3
+    assert len(ctx.table_rows("cells", {"cell_id": []})) == 3
+    assert ctx.table_rows("cells", {"cell_id": 2})[0]["tag"] == "b"
+    row = {"z": "1", "y": "2", "x": "3"}
+    assert ctx.table_point_um("cells_um", row, ["z", "y", "x"], ["z", "y", "x"]) == {
+        "z": 1.0,
+        "y": 2.0,
+        "x": 3.0,
+    }
+    with pytest.raises(EngineError, match="has no column 'q'"):
+        ctx.table_point_um("cells", row, ["q", "y", "x"], ["z", "y", "x"])
+    with pytest.raises(EngineError, match="'later' is pending"):
+        ctx.table_rows("later", {})
+    with pytest.raises(EngineError, match="parquet tables are not supported"):
+        ctx.table_rows("feats", {})
+
+
+def test_context_templates(ctx: RenderContext) -> None:
+    """Templates resolve variables, entities, record fields and assets."""
+    c = ctx.with_vars(cell_id=1)
+    assert c.render("{root}") == "s3://b/r1"
+    assert c.render("{rounds[R2]}") == "r2"
+    assert c.render("{entity.cell.cell_id}") == 1
+    assert c.render("{entity.cell.centroid}") == [3.25, 2.25, 5.0]
+    for bad in ("{nope}", "{entity.nope.x}", "{entity.cell.nope}"):
+        with pytest.raises(TemplateError):
+            c.render(bad)
+    namespace = _Namespace(c, {"a": 1})
+    assert (list(namespace), len(namespace)) == (["a"], 1)
+
+
+def test_lookup_falls_back_to_attributes() -> None:
+    """Template steps read attributes when indexing fails."""
+    assert lookup("x.real", {"x": 3}, {}) == 3
+    with pytest.raises(TemplateError, match="no 'nope' in int"):
+        lookup("x.nope", {"x": 3}, {})
+    with pytest.raises(TemplateError, match="'y' is not defined"):
+        lookup("y", {}, {})
+
+
+# --- block errors and edge cases -----------------------------------------------------------
+
+
+def test_block_errors(ctx: RenderContext) -> None:
+    """Layer transforms, nested panels and text properties are rejected clearly."""
+    b = Builder()
+    with pytest.raises(EngineError, match="layer transforms"):
+        run_steps([{"block": "segmentation", "asset": "mask", "transform": "t"}], ctx, b)
+    with pytest.raises(EngineError, match="can't be nested"):
+        run_steps([{"block": "panel", "layers": []}], ctx, b, Panel())
+    text_props = {
+        "block": "annotations_from_table",
+        "table": "cells",
+        "name": "p",
+        "centroid": ["z", "y", "x"],
+    }
+    with pytest.raises(EngineError, match="must be numeric"):
+        run_steps([{**text_props, "properties": ["tag"]}], ctx, b)
+    run_steps([{**text_props, "color_by": "n", "color": "#123456"}], ctx, b)
+    assert b.layers[-1]["annotationColor"] == "#123456"
+    assert any("color_by" in w for w in ctx.warnings)
+
+
+def test_contrast_without_fallback(ctx: RenderContext) -> None:
+    """A percentile window that can't be computed fails when there's no fallback."""
+    preset = ctx.pack.presets["eng.image"]
+    preset.settings["contrast"] = {"method": "percentile", "from_level": 0}
+    with pytest.raises(EngineError, match="auto-contrast failed"):
+        run_steps(
+            [{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], ctx, Builder()
+        )
+
+
+def test_channels_without_label(ctx: RenderContext) -> None:
+    """Channels whose label isn't defined are named '?'."""
+    b = Builder()
+    step = {
+        "block": "image_channels",
+        "asset": "fused",
+        "wavelengths": ["488"],
+        "channel_label": "x",
+    }
+    run_steps([{**step, "label": "{x} {wavelength}"}], ctx, b)
+    assert b.layers[0]["name"] == "? 488"
+
+
+# --- state assembly ------------------------------------------------------------------------
+
+
+def test_panel_layouts() -> None:
+    """Rows, columns and grids of panels; unlinked zoom sets a per-panel scale."""
+    b = Builder(panels=[Panel(view={"zoom_um": 80}, link={"zoom": "unlinked"}), Panel()])
+    assert panel_layout(b, 0)["children"][0]["crossSectionScale"] == {
+        "link": "unlinked",
+        "value": 0.1,
+    }
+    b.layout = {"type": "column"}
+    assert panel_layout(b, 0)["type"] == "column"
+    b.layout = {"type": "grid", "max_cols": 3}
+    assert panel_layout(b, 0)["type"] == "row"
+    assert "position" not in assemble(b, ["z", "y", "x"])
+
+
+def test_views_without_camera_open_on_annotations() -> None:
+    """With no centre set, the view opens on the first annotation point."""
+    layers = [{"name": "img"}, {"name": "pts", "annotations": [{"point": [4.0, 5.0, 6.0]}]}]
+    assert assemble(Builder(layers=layers), ["c", "z", "y", "x"])["position"] == [
+        4.0,
+        5.0,
+        6.0,
+        0.5,
+    ]
+    only_points = assemble(Builder(layers=layers[1:]), ["c", "z", "y", "x"])
+    only_points["layers"][0]["type"] = "annotation"
+    assert assemble(Builder(layers=only_points["layers"]), ["c", "z", "y", "x"])["position"] == [
+        4.0,
+        5.0,
+        6.0,
+    ]
+
+
+def test_state_url_uses_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The viewer comes from NGW_NEUROGLANCER_URL when not given."""
+    monkeypatch.setenv("NGW_NEUROGLANCER_URL", "https://mine/")
+    assert state_url({}).startswith("https://mine/#!")
+
+
+# --- sources, zarr and discovery -----------------------------------------------------------
+
+
+def test_local_path() -> None:
+    """URLs map to scheme/host/path; other schemes have no layout."""
+    assert str(local_path("s3://b/k/x.json")) == "s3/b/k/x.json"
+    assert str(local_path("https://h.org/a")) == "https/h.org/a"
+    with pytest.raises(SourceError):
+        local_path("co-asset://x/y")
+
+
+def test_default_cache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Environment variables, then a workspace marker, then the home directory."""
+    monkeypatch.setenv("NGW_CACHE_DIR", str(tmp_path / "a"))
+    assert default_cache_dir() == tmp_path / "a"
+    monkeypatch.delenv("NGW_CACHE_DIR")
+    monkeypatch.setenv("BIRD_CACHE_ROOT", str(tmp_path / "b"))
+    assert default_cache_dir() == tmp_path / "b"
+    monkeypatch.delenv("BIRD_CACHE_ROOT")
+    (tmp_path / "bird.code-workspace").touch()
+    (tmp_path / "sub").mkdir()
+    assert default_cache_dir(tmp_path / "sub") == tmp_path.resolve() / ".cache"
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    assert (
+        default_cache_dir(Path(tmp_path.anchor))
+        == tmp_path / "home" / ".cache" / "neuroglancer-workbench"
+    )
+
+
+def test_dir_source(tmp_path: Path) -> None:
+    """Fixture directories are read with the cache layout."""
+    (tmp_path / "s3" / "b").mkdir(parents=True)
+    (tmp_path / "s3" / "b" / "x").write_bytes(b"hi")
+    assert DirSource(tmp_path).read_bytes("s3://b/x") == b"hi"
+    with pytest.raises(SourceError, match="fetch-fixture"):
+        DirSource(tmp_path).read_bytes("s3://b/y")
+
+
+def test_http_source_caches(tmp_path: Path) -> None:
+    """Fetches map s3:// to HTTPS, are cached, and failures become SourceError."""
+    calls: list[str] = []
+
+    def opener(url: str) -> io.BytesIO:
+        """Record the URL and return a response.
+
+        Parameters
+        ----------
+        url : str
+            Requested URL.
+
+        Returns
+        -------
+        io.BytesIO
+            Response body.
+
+        Raises
+        ------
+        OSError
+            For URLs containing ``fail``.
+        """
+        calls.append(url)
+        if "fail" in url:
+            raise OSError("boom")
+        return io.BytesIO(b"{}")
+
+    src = HttpSource(tmp_path, opener)
+    assert src.read_bytes("s3://b/k.json") == b"{}"
+    assert src.read_bytes("s3://b/k.json") == b"{}"
+    assert calls == ["https://b.s3.amazonaws.com/k.json"]
+    assert (tmp_path / "s3" / "b" / "k.json").read_bytes() == b"{}"
+    assert HttpSource(None, opener).read_bytes("https://h/a") == b"{}"
+    with pytest.raises(SourceError, match="boom"):
+        src.read_bytes("https://h/fail")
+    with pytest.raises(SourceError, match="unsupported scheme"):
+        src.read_bytes("co-asset://x/y")
+    local = tmp_path / "local.txt"
+    local.write_bytes(b"x")
+    assert src.read_bytes(str(local)) == b"x"
+    with pytest.raises(SourceError, match="can't read"):
+        src.read_bytes(str(tmp_path / "missing.txt"))
+
+
+def test_read_json_rejects_invalid() -> None:
+    """Invalid JSON is reported as a SourceError."""
+    with pytest.raises(SourceError, match="not valid JSON"):
+        read_json(MemorySource({"u": b"{"}), "u")
+
+
+def test_zarr_metadata() -> None:
+    """Voxel sizes convert units; bad levels, units and stores are reported."""
+    files = {
+        "nm/.zattrs": json.dumps(ome(unit="nanometer")).encode(),
+        "ft/.zattrs": json.dumps(ome(unit="foot")).encode(),
+        "bare/.zattrs": b"{}",
+    }
+    src = MemorySource(files)
+    assert zarr.voxel_size_um(src, "nm", 1) == {"z": 0.002, "y": 0.001, "x": 0.001}
+    with pytest.raises(SourceError, match="no pyramid level 5"):
+        zarr.voxel_size_um(src, "nm", 5)
+    with pytest.raises(SourceError, match="unsupported unit 'foot'"):
+        zarr.voxel_size_um(src, "ft", 0)
+    with pytest.raises(SourceError, match="no OME-Zarr multiscales"):
+        zarr.coarsest_level(src, "bare")
+
+
+def test_zarr_chunks() -> None:
+    """Chunks decode with filters and no compressor; empty samples have no window."""
+    values = np.arange(64, dtype="<u2").reshape(1, 1, 4, 4, 4)
+    files = {"s/.zattrs": json.dumps(ome(levels=1)).encode()}
+    files.update(chunk_files("s/0", values, None, [{"id": "zlib", "level": 1}]))
+    chunk = zarr.central_chunk(MemorySource(files), "s", 0)
+    assert np.array_equal(chunk, values.ravel())
+    with pytest.raises(SourceError, match="empty"):
+        zarr.percentile_range(np.zeros(4), 1, 99)
+
+
+def test_discovery_adapters() -> None:
+    """The catalog adapter reads a record by key; static lists records inline."""
+    spec = DiscoverySpec(
+        adapter="ophys_mfish_catalog", key="mouse", options={"url": "c/{key}.json"}
+    )
+    assert discovery.discover(MemorySource({"c/7.json": b'{"rounds": {}}'}), spec, "7") == {
+        "rounds": {}
+    }
+    default = DiscoverySpec(adapter="ophys_mfish_catalog", key="mouse")
+    url = discovery.CATALOG_URL.format(key="7")
+    assert discovery.discover(MemorySource({url: b"{}"}), default, "7") == {}

@@ -1,0 +1,530 @@
+"""Render context: resolves a pack's assets, labels, domains, grids, tables and entities."""
+
+from __future__ import annotations
+
+import csv
+import io
+from collections.abc import Callable, Iterator, Mapping
+from typing import Any
+
+from neuroglancer_workbench.packs import Pack
+from neuroglancer_workbench.packs.models import GridRef
+from neuroglancer_workbench.packs.templates import render
+
+from . import zarr
+from .sources import DataSource, read_json
+
+
+class EngineError(Exception):
+    """A recipe could not be rendered; the message says why."""
+
+
+def walk(doc: Any, dotted: str) -> Any:  # noqa: ANN401
+    """Follow a dotted path of keys into nested mappings.
+
+    Parameters
+    ----------
+    doc : Any
+        Parsed JSON.
+    dotted : str
+        Path such as ``gene_dict.488.gene``.
+
+    Returns
+    -------
+    Any
+        The value, or None if any key is missing.
+    """
+    for part in dotted.split("."):
+        if not isinstance(doc, dict) or part not in doc:
+            return None
+        doc = doc[part]
+    return doc
+
+
+class RenderContext:
+    """Everything a block needs while rendering, for the current variable values.
+
+    Child contexts made with :meth:`with_vars` share the cache and the warning list.
+
+    Parameters
+    ----------
+    pack : Pack
+        The project pack.
+    source : DataSource
+        Where data is read from.
+    record : dict[str, Any]
+        The discovery record of the dataset.
+    variables : dict[str, Any]
+        Parameter and loop-variable values.
+    cache : dict or None
+        Shared memo of fetched and derived values.
+    warnings : list[str] or None
+        Shared list of warnings.
+    """
+
+    def __init__(
+        self,
+        pack: Pack,
+        source: DataSource,
+        record: dict[str, Any],
+        variables: dict[str, Any],
+        cache: dict[Any, Any] | None = None,
+        warnings: list[str] | None = None,
+    ) -> None:
+        """Store the inputs."""
+        self.pack = pack
+        self.project = pack.project
+        self.source = source
+        self.record = record
+        self.variables = dict(variables)
+        self._cache = {} if cache is None else cache
+        self.warnings = [] if warnings is None else warnings
+
+    def with_vars(self, **values: Any) -> RenderContext:  # noqa: ANN401
+        """Return a child context with some variables set.
+
+        Parameters
+        ----------
+        **values : Any
+            Variables to set.
+
+        Returns
+        -------
+        RenderContext
+            The child context.
+        """
+        return RenderContext(
+            self.pack,
+            self.source,
+            self.record,
+            {**self.variables, **values},
+            self._cache,
+            self.warnings,
+        )
+
+    def warn(self, message: str) -> None:
+        """Record a warning once.
+
+        Parameters
+        ----------
+        message : str
+            Warning text.
+        """
+        if message not in self.warnings:
+            self.warnings.append(message)
+
+    def memo(self, key: Any, compute: Callable[[], Any]) -> Any:  # noqa: ANN401
+        """Return a cached value, computing it on first use.
+
+        Parameters
+        ----------
+        key : Any
+            Cache key.
+        compute : Callable[[], Any]
+            Function producing the value.
+
+        Returns
+        -------
+        Any
+            The value.
+        """
+        if key not in self._cache:
+            self._cache[key] = compute()
+        return self._cache[key]
+
+    def render(self, value: Any, project_only: bool = False) -> Any:  # noqa: ANN401
+        """Render templates in a value against this context.
+
+        Parameters
+        ----------
+        value : Any
+            Value to render.
+        project_only : bool
+            Resolve only project variables, not recipe parameters. Used for paths in
+            ``project.yaml``, which were validated against project variables, so that a
+            recipe parameter (e.g. ``rounds``) can't shadow a discovery field.
+
+        Returns
+        -------
+        Any
+            Rendered value.
+        """
+        variables = self.variables
+        if project_only:
+            allowed = set(self.project.variables) | {self.project.discovery.key}
+            variables = {k: v for k, v in variables.items() if k in allowed}
+        return render(value, _Namespace(self, variables), variables)
+
+    # --- assets, labels, domains ---------------------------------------------------------
+
+    def asset_url(self, name: str) -> str:
+        """Resolve an asset's location for the current variables.
+
+        Parameters
+        ----------
+        name : str
+            Asset name.
+
+        Returns
+        -------
+        str
+            The URL.
+        """
+        return str(self.render(self.project.assets[name].path, project_only=True))
+
+    def json(self, url: str) -> Any:  # noqa: ANN401
+        """Read a JSON document once per render.
+
+        Parameters
+        ----------
+        url : str
+            Document URL.
+
+        Returns
+        -------
+        Any
+            Parsed JSON.
+        """
+        return self.memo(("json", url), lambda: read_json(self.source, url))
+
+    def label(self, name: str) -> Any:  # noqa: ANN401
+        """Read a display label (e.g. the gene of the current wavelength).
+
+        Parameters
+        ----------
+        name : str
+            Label name in ``project.labels``.
+
+        Returns
+        -------
+        Any
+            The label value, or None if the document doesn't have it.
+        """
+        spec = self.project.labels[name]
+        path = self.render(spec.json_path, project_only=True)
+        return walk(self.json(self.asset_url(spec.asset)), path)
+
+    def domain(self, variable: str) -> list[Any]:
+        """List every value a variable can take for this dataset.
+
+        Parameters
+        ----------
+        variable : str
+            Variable name.
+
+        Returns
+        -------
+        list[Any]
+            Values in source order.
+
+        Raises
+        ------
+        EngineError
+            If the project defines no domain for the variable, or it can't be read.
+        """
+        spec = self.project.domains.get(variable)
+        if spec is None:
+            raise EngineError(f"no domain for variable '{variable}': give its values explicitly")
+        if spec.discovery:
+            values = self.record.get(spec.discovery)
+        else:
+            path = self.render(spec.json_path, project_only=True)
+            values = walk(self.json(self.asset_url(spec.asset)), path)
+        if not isinstance(values, (dict, list)):
+            raise EngineError(f"domain of '{variable}' is not a mapping or list")
+        return list(values)
+
+    # --- grids and coordinates ------------------------------------------------------------
+
+    def grid_voxel_size(self, grid: GridRef) -> dict[str, float]:
+        """Voxel size (µm per space axis) at a level of another asset.
+
+        Parameters
+        ----------
+        grid : GridRef
+            Asset and level.
+
+        Returns
+        -------
+        dict[str, float]
+            Axis -> µm.
+        """
+        url = self.asset_url(grid.asset)
+        return self.memo(
+            ("vox", url, grid.level), lambda: zarr.voxel_size_um(self.source, url, grid.level)
+        )
+
+    def asset_voxel_size(self, name: str) -> dict[str, float]:
+        """Voxel size of an image or segmentation asset at its stored resolution.
+
+        Parameters
+        ----------
+        name : str
+            Asset name.
+
+        Returns
+        -------
+        dict[str, float]
+            Axis -> µm.
+
+        Raises
+        ------
+        EngineError
+            If nothing says what the voxel size is.
+        """
+        spec = self.project.assets[name]
+        if spec.grid:
+            return self.grid_voxel_size(spec.grid)
+        if spec.voxel_size:
+            return dict(spec.voxel_size)
+        if spec.format == "ome_zarr":
+            return self.grid_voxel_size(GridRef(asset=name, level=0))
+        if self.project.coordinates.voxel_size:
+            return dict(self.project.coordinates.voxel_size)
+        raise EngineError(f"asset '{name}': no voxel size (add 'grid' or 'voxel_size')")
+
+    # --- tables and entities --------------------------------------------------------------
+
+    def table_rows(self, name: str, filters: Mapping[str, Any]) -> list[dict[str, str]]:
+        """Read a table for the current variables and keep rows matching the filters.
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+        filters : Mapping[str, Any]
+            Column -> value or list of values; an empty list means no filter.
+
+        Returns
+        -------
+        list[dict[str, str]]
+            Matching rows.
+
+        Raises
+        ------
+        EngineError
+            If the table is pending or its format isn't supported yet.
+        """
+        spec = self.project.tables[name]
+        if spec.pending:
+            raise EngineError(f"table '{name}' is pending (no published location yet)")
+        if spec.format != "csv":
+            raise EngineError(f"table '{name}': {spec.format} tables are not supported yet")
+        url = self.asset_url_for(spec.path)
+
+        def load() -> list[dict[str, str]]:
+            """Read and parse the CSV.
+
+            Returns
+            -------
+            list[dict[str, str]]
+                All rows.
+            """
+            text = self.source.read_bytes(url).decode("utf-8")
+            return list(csv.DictReader(io.StringIO(text)))
+
+        rows = self.memo(("rows", url), load)
+        for column, wanted in filters.items():
+            values = wanted if isinstance(wanted, list) else [wanted]
+            if values:
+                keep = {str(v) for v in values}
+                rows = [r for r in rows if r.get(column) in keep]
+        return rows
+
+    def asset_url_for(self, template: str) -> str:
+        """Render a ``project.yaml`` path template (tables, transforms).
+
+        Parameters
+        ----------
+        template : str
+            Path template.
+
+        Returns
+        -------
+        str
+            The URL.
+        """
+        return str(self.render(template, project_only=True))
+
+    def table_point_um(
+        self, table: str, row: Mapping[str, str], columns: list[str], axes: list[str]
+    ) -> dict[str, float]:
+        """Convert a row's coordinate columns to µm.
+
+        Parameters
+        ----------
+        table : str
+            Table name (for its coordinate convention).
+        row : Mapping[str, str]
+            The row.
+        columns : list[str]
+            Coordinate columns.
+        axes : list[str]
+            Axis of each column.
+
+        Returns
+        -------
+        dict[str, float]
+            Axis -> µm.
+
+        Raises
+        ------
+        EngineError
+            If a coordinate column is missing.
+        """
+        coords = self.project.tables[table].coordinates
+        try:
+            values = [float(row[c]) for c in columns]
+        except KeyError as err:
+            raise EngineError(f"table '{table}' has no column {err}") from None
+        if coords is not None and coords.units == "voxel":
+            size = self.grid_voxel_size(coords.grid)
+            return {a: (v + 0.5) * size[a] for a, v in zip(axes, values)}
+        factor = {"nm": 1e-3, "um": 1.0, "mm": 1e3}[coords.units if coords else "um"]
+        return {a: v * factor for a, v in zip(axes, values)}
+
+    def entity_centroid(self, name: str) -> list[float] | None:
+        """Centroid of the entity selected by the current variables, as ``[x, y, z]`` µm.
+
+        Parameters
+        ----------
+        name : str
+            Entity name.
+
+        Returns
+        -------
+        list[float] or None
+            The centroid, or None (with a warning) if the entity isn't in the table.
+        """
+        spec = self.project.entities[name]
+        filters = {k: self.variables[k] for k in spec.key}
+        rows = self.table_rows(spec.table, filters)
+        if not rows:
+            where = ", ".join(
+                f"{k}={self.variables[k]}" for k in sorted(self.variables) if k != "entity"
+            )
+            self.warn(f"{name} {filters} not found in table '{spec.table}' ({where})")
+            return None
+        point = self.table_point_um(spec.table, rows[0], spec.centroid, spec.centroid_axes)
+        return [point["x"], point["y"], point["z"]]
+
+
+class _Namespace(Mapping):
+    """Template namespace: variables, then ``entity``, then record fields, then assets."""
+
+    def __init__(self, ctx: RenderContext, variables: dict[str, Any]) -> None:
+        """Wrap a context and the variables visible to this render."""
+        self.ctx = ctx
+        self.variables = variables
+
+    def __getitem__(self, key: str) -> Any:  # noqa: ANN401
+        """Resolve a root name.
+
+        Parameters
+        ----------
+        key : str
+            Root name.
+
+        Returns
+        -------
+        Any
+            Its value.
+
+        Raises
+        ------
+        KeyError
+            If the name is not defined.
+        """
+        ctx = self.ctx
+        if key in self.variables:
+            return self.variables[key]
+        if key == "entity":
+            return _Entities(ctx)
+        if key in ctx.record:
+            return ctx.record[key]
+        if key in ctx.project.assets:
+            return ctx.asset_url(key)
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        """Iterate the variable names.
+
+        Returns
+        -------
+        Iterator[str]
+            Variable names.
+        """
+        return iter(self.variables)
+
+    def __len__(self) -> int:
+        """Count the variables.
+
+        Returns
+        -------
+        int
+            Number of variables.
+        """
+        return len(self.variables)
+
+
+class _Entities:
+    """``entity`` in templates: ``entity.<name>.<field>`` for the current variables."""
+
+    def __init__(self, ctx: RenderContext) -> None:
+        """Wrap a context."""
+        self.ctx = ctx
+
+    def __getitem__(self, name: str) -> Any:  # noqa: ANN401
+        """Return one entity's fields.
+
+        Parameters
+        ----------
+        name : str
+            Entity name.
+
+        Returns
+        -------
+        Any
+            Field accessor.
+
+        Raises
+        ------
+        KeyError
+            If there is no such entity.
+        """
+        if name not in self.ctx.project.entities:
+            raise KeyError(name)
+        return _EntityFields(self.ctx, name)
+
+
+class _EntityFields:
+    """``entity.<name>.centroid`` or ``entity.<name>.<key column>``."""
+
+    def __init__(self, ctx: RenderContext, name: str) -> None:
+        """Wrap a context and an entity name."""
+        self.ctx = ctx
+        self.name = name
+
+    def __getitem__(self, field: str) -> Any:  # noqa: ANN401
+        """Return a field of the entity.
+
+        Parameters
+        ----------
+        field : str
+            ``centroid`` or a key column.
+
+        Returns
+        -------
+        Any
+            The value.
+
+        Raises
+        ------
+        KeyError
+            For unknown fields.
+        """
+        if field == "centroid":
+            return self.ctx.entity_centroid(self.name)
+        if field in self.ctx.project.entities[self.name].key:
+            return self.ctx.variables[field]
+        raise KeyError(field)

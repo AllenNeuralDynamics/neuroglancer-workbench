@@ -15,7 +15,10 @@ build:
       - block: annotations_from_table
         table: cell_centroids
         name: "{round} cells"
-        where: "cell_id IN {cell_ids}"
+        filter: {cell_id: "{cell_ids}"}
+        unique_by: [cell_id]
         centroid: [z, y, x]
         properties: [cell_id]
         preset: base.annotation_points
+examples:
+  - {mouse: "800792", rounds: [R1, R2], cell_ids: [1, 4, 6, 14]}

@@ -31,11 +31,50 @@ class DiscoverySpec(StrictModel):
         Parameter that identifies one dataset record (e.g. ``mouse``).
     fields : list[str]
         Record fields that asset templates may reference (e.g. ``rounds``).
+    options : dict[str, Any]
+        Adapter settings (e.g. a catalog URL template with ``{key}``).
     """
 
     adapter: str
     key: str
     fields: list[str] = []
+    options: dict[str, Any] = {}
+
+
+class DomainSpec(StrictModel):
+    """Where a variable's possible values come from (e.g. all rounds, all wavelengths).
+
+    Attributes
+    ----------
+    discovery : str or None
+        A discovery record field; its keys (or items) are the values.
+    asset : str or None
+        A ``json`` asset to read instead.
+    json_path : str or None
+        Dotted path template into that asset; its keys (or items) are the values.
+    """
+
+    discovery: str | None = None
+    asset: str | None = None
+    json_path: str | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> DomainSpec:
+        """Require either ``discovery`` or ``asset`` with ``json_path``.
+
+        Returns
+        -------
+        DomainSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If both or neither source is given.
+        """
+        if bool(self.discovery) == bool(self.asset and self.json_path):
+            raise ValueError("give either 'discovery', or 'asset' with 'json_path'")
+        return self
 
 
 class GridRef(StrictModel):
@@ -257,7 +296,9 @@ class EntitySpec(StrictModel):
     label_asset : str or None
         Segmentation asset whose label values are the entity ids.
     centroid : list[str] or None
-        Three centroid columns in ``table``, in project units.
+        Three centroid columns in ``table``.
+    centroid_axes : list[str]
+        Axis of each centroid column, in order.
     members_of : str or None
         For group entities (e.g. matches): the member entity type.
     member_key : list[str] or None
@@ -270,6 +311,7 @@ class EntitySpec(StrictModel):
     table: str | None = None
     label_asset: str | None = None
     centroid: list[str] | None = Field(default=None, min_length=3, max_length=3)
+    centroid_axes: list[str] = Field(default=["z", "y", "x"], min_length=3, max_length=3)
     members_of: str | None = None
     member_key: list[str] | None = None
     description: str | None = None
@@ -317,6 +359,9 @@ class ProjectSpec(StrictModel):
         wavelength for grid lookups).
     discovery : DiscoverySpec
         How datasets are enumerated.
+    domains : dict[str, DomainSpec]
+        Where each variable's values come from; an empty list parameter or ``for_each``
+        over an empty list means "all values in the domain".
     assets : dict[str, AssetSpec]
         Data locations; a bare string is shorthand for ``{path: ...}``.
     labels : dict[str, LabelSpec]
@@ -339,6 +384,7 @@ class ProjectSpec(StrictModel):
     variables: list[str] = []
     defaults: dict[str, str] = {}
     discovery: DiscoverySpec
+    domains: dict[str, DomainSpec] = {}
     assets: dict[str, AssetSpec] = {}
     labels: dict[str, LabelSpec] = {}
     coordinates: CoordinatesSpec
@@ -439,6 +485,8 @@ class RecipeSpec(StrictModel):
         Typed parameters.
     build : list[dict[str, Any]]
         Building-block steps, each ``{block: <name>, ...arguments}``.
+    examples : list[dict[str, Any]]
+        Example parameter sets; each one is rendered from fixtures by the contract tests.
     """
 
     id: str = Field(pattern=SLUG_PATTERN)
@@ -447,6 +495,7 @@ class RecipeSpec(StrictModel):
     requires: list[str] = []
     params: dict[str, ParamSpec] = {}
     build: list[dict[str, Any]] = Field(min_length=1)
+    examples: list[dict[str, Any]] = []
 
 
 class ReviewFieldSpec(StrictModel):

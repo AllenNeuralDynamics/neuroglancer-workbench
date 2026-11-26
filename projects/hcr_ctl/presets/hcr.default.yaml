@@ -3,7 +3,7 @@ kind: image
 extends: base.image
 description: Lab standard - AIND channel palette, per-channel auto-contrast, 405 hidden.
 settings:
-  color_by_wavelength:
+  colors:
     "405": "#ffffff"
     "488": "#2E8B57"
     "514": "#D95F5F"
@@ -14,6 +14,7 @@ settings:
     method: percentile        # replaces the base 'fixed' window
     low: 1
     high: 99.5
-    from_level: coarsest      # computed once per channel, cached
+    from_level: coarsest      # central chunk of the coarsest level, cached
+    fallback_range: [90, 1200]
   label: "{round} {gene} ({wavelength})"
-  hidden_wavelengths: ["405"]
+  hidden_channels: ["405"]

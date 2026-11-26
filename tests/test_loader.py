@@ -138,6 +138,27 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
         lambda f: _set(f, f"{P}|transforms.to_ref.kind", "displacement_field"),
         "Neuroglancer layers only apply affine",
     ),
+    # Discovery adapters, domains, centroid axes, recipe keys and examples.
+    (lambda f: _set(f, f"{P}|discovery.adapter", "nope"), "unknown adapter 'nope'"),
+    (lambda f: _set(f, f"{P}|domains", {"x": {"discovery": "rounds"}}), "not a declared variable"),
+    (lambda f: _set(f, f"{P}|domains", {"round": {"discovery": "no"}}), "not a discovery field"),
+    (
+        lambda f: _set(f, f"{P}|domains", {"round": {"asset": "img", "json_path": "a"}}),
+        "'img' is not a json asset",
+    ),
+    (lambda f: _set(f, f"{P}|domains", {"round": {}}), "give either 'discovery'"),
+    (
+        lambda f: _set(f, f"{P}|entities.cell.centroid_axes", ["q", "y", "x"]),
+        "centroid_axes: axes not in coordinates.axes",
+    ),
+    (lambda f: f[R]["params"].pop("dataset"), "needs the dataset parameter 'dataset'"),
+    (lambda f: f[R]["params"].pop("cell_id"), "needs parameter(s) ['cell_id']"),
+    (lambda f: _set(f, f"{R}|examples", [{"dataset": "d", "nope": 1}]), "unknown parameter(s)"),
+    (lambda f: _set(f, f"{R}|examples", [{"dataset": "d"}]), "missing required parameter(s)"),
+    (
+        lambda f: _set(f, f"{R}|examples", [{"dataset": "d", "round": "R1", "preset": "x"}]),
+        "is not one of the choices",
+    ),
 ]
 
 
@@ -153,6 +174,8 @@ def test_minimal_pack_loads(
     assert pack.get_preset("base.view").kind == "view"
     with pytest.raises(KeyError):
         pack.get_preset("nope")
+    with pytest.raises(KeyError, match="unknown preset"):
+        pack.resolve_preset("nope")
 
 
 @pytest.mark.parametrize(("mutate", "expected"), CASES, ids=[c[1] for c in CASES])
@@ -201,5 +224,5 @@ def test_hcr_ctl_pack() -> None:
     ready = {r.id for r in pack.recipes.values() if r.status == "ready"}
     assert ready == {"round_view", "review_round", "cell", "cell_passport", "cell_annotations"}
     assert pack.project.assets["mask_l2"].grid.level == 2
-    assert pack.resolve_preset("hcr.default")["color_by_wavelength"]["488"] == "#2E8B57"
+    assert pack.resolve_preset("hcr.default")["colors"]["488"] == "#2E8B57"
     assert pack.resolve_preset("hcr.pipeline")["contrast"]["range"] == [90, 1200]

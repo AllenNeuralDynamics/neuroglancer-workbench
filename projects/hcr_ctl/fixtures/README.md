@@ -1,14 +1,27 @@
 # hcr_ctl fixtures
 
-Small, public metadata files copied from real assets so offline tests (tier 2) can render recipes
-without network access. No image or label data.
+Small copies of real metadata so tier-2 contract tests render every recipe example offline. They include no
+image or label data.
 
-| File | Source (`s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/…`) |
+- **`data/`** uses the same layout as the shared cache: `s3/<bucket>/<key>` and `https/<host>/<path>`. A
+  recipe reads exactly the files it would read online.
+- **`golden/<recipe>-<n>.json`** is the rendered state and warnings of example `n`. Review changes to these
+  files like code.
+
+| File under `data/` | What it is |
 |---|---|
-| `800792_R2/processing_manifest.json` | `processing_manifest.json` |
-| `800792_R2/fused_ng.json` | `fused_ng.json` |
-| `800792_R2/segmentation_mask.zarr.0.zarray.json` | `cell_body_segmentation/segmentation_mask.zarr/0/.zarray` |
-| `800792_R2/segmentation_mask_orig_res.zarr.zattrs.json` | `cell_body_segmentation/segmentation_mask_orig_res.zarr/.zattrs` |
+| `https/raw.githubusercontent.com/…/mice/800792.json` | Catalog record of mouse 800792 (rounds, derived assets) |
+| `s3/aind-open-data/HCR_800792_2026-03-12_…/processing_manifest.json` | R1 manifest (wavelength → gene) |
+| `s3/aind-open-data/HCR_800792_2026-03-18_…/processing_manifest.json` | R2 manifest |
+| `s3/…/image_tile_fusing/fused/channel_405.zarr/.zattrs` (R1, R2) | OME metadata of the 405 channel; gives each round's grid |
+| `s3/…/image_spot_spectral_unmixing/unmixed_cell_by_gene.csv` (R1, R2) | Cell-by-gene tables cut to cells 1, 4, 6, 14 and 59012 |
 
-`ngw project inspect` (planned) will regenerate these. The data-contract tier will flag drift between
-these files and the live assets.
+The other channels' metadata and chunks are left out on purpose. Auto-contrast then falls back to
+`fallback_range` with a warning, which keeps the snapshots small and deterministic.
+
+To refresh or extend the fixtures, run this from the repository root:
+
+```bash
+uv run ngw project fetch-fixture hcr_ctl <s3:// or https:// URL>... [--rows cell_id=1,4,6,14,59012]
+uv run pytest projects/hcr_ctl --ngw-update-golden   # then review the golden diff
+```

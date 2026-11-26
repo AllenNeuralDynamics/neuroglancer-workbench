@@ -14,8 +14,9 @@ AIND-aware Neuroglancer toolkit. Each project describes its data once, in a test
 consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, later, a light in-app agent all drive
 the same recipes.
 
-> **Status:** phase 1, under construction. The pack format, tier-1 contract tests and the `ngw project` CLI work. The
-> recipe engine, viewers and MCP server are next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
+> **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
+> checked in the browser on real HCR data), tier-1 and tier-2 contract tests and the `ngw` CLI work. Viewers and
+> the MCP server are next. Design: [docs/proposal.md](docs/proposal.md). Tracking: #3.
 > Successor to [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
 ## Project packs
@@ -40,6 +41,10 @@ To write a pack for another project, see [docs/authoring-packs.md](docs/authorin
 uv run ngw project init my_project --name "My project"   # skeleton that already validates
 uv run ngw project validate                              # contract tier 1 for every pack
 uv run ngw project list                                  # packs, recipes and their status
+
+# Render a recipe to a Neuroglancer link (reads public S3, cached locally)
+uv run ngw recipe render hcr_ctl cell_passport -p mouse=800792 -p cell_id=59012 -p rounds=R1,R2
+uv run ngw recipe render hcr_ctl round_view -p mouse=800792 -p round=R2 --offline --json   # from fixtures
 ```
 
 ## Contract tests
@@ -50,7 +55,7 @@ contract tests, so `pytest projects/` tests every pack.
 | Tier | Status | Checks |
 |---|---|---|
 | 1 · schema | ✅ | Files validate; templates, presets, assets, tables, entities, blocks and parameters cross-reference correctly |
-| 2 · render | planned | Recipes render from fixtures into valid Neuroglancer state, with golden snapshots |
+| 2 · render | ✅ | Every recipe example renders offline from `fixtures/data` and matches its golden snapshot (`--ngw-update-golden` refreshes) |
 | 3 · data contract | planned | Assets exist and match fixtures; tables have declared columns (`-m network`) |
 | 4 · agent evals | planned | The pack's `evals/` cases through the eval harness |
 

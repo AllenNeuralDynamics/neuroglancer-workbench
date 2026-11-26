@@ -17,6 +17,8 @@ readme = "README.md"
 version = "0.0.0"
 
 dependencies = [
+    "numcodecs>=0.13",
+    "numpy>=1.26",
     "pydantic>=2.7,<3",
     "pyyaml>=6,<7",
 ]

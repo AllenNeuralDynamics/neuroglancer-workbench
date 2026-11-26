@@ -19,6 +19,8 @@ build:
     select: "{cell_id}"
     preset: hcr.mask
   - block: view
-    center: "{entity.cell.centroid[round]}"
+    center: "{entity.cell.centroid}"
     zoom_um: "{context_um}"
     preset: hcr.cell_focus
+examples:
+  - {mouse: "800792", round: R2, cell_id: 4}

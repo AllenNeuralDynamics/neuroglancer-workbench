@@ -28,9 +28,11 @@ build:
             select: "{cell_id}"
             preset: hcr.mask
         view:
-          center: "{entity.cell.centroid[round]}"
+          center: "{entity.cell.centroid}"
           zoom_um: "{context_um}"
         link: {zoom: linked, orientation: linked, position: unlinked}
   - block: layout
     type: grid
     max_cols: 3
+examples:
+  - {mouse: "800792", cell_id: 4, rounds: [R1, R2]}
