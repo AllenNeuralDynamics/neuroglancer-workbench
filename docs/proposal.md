@@ -441,6 +441,10 @@ Run from phase 1, on the MCP surface first.
     haiku took 3 s p50 for $0.002 and fable 6 s for $0.16. The failures led to three fixes: run_recipe on a review
     recipe starts the review; point layers warn about missing ids; and the recipe catalog moved into the server
     instructions, saving the usual list_projects and describe_project calls.
+  - *After the fixes* (haiku and sonnet, 19 × 3): sonnet passed 57/57 and haiku 56/57 (its one failure was a check
+    bug). Tool calls per task fell from 2.9 to 1.4 for sonnet and from 2.5 to 1.7 for haiku. Haiku costs $0.0017 a
+    task against sonnet's $0.028, so it is the default candidate for the in-app agent. Report with screenshots:
+    [evals/2026-11-26-haiku-sonnet](evals/2026-11-26-haiku-sonnet/report.md).
 - **Per-pack cases:** engine-level cases live in `evals/`; each pack adds its own `projects/<id>/evals/*.yaml`, so
   integrating a project includes proving agents can drive its recipes.
 

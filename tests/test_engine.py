@@ -919,6 +919,42 @@ def test_zarr_metadata() -> None:
         zarr.coarsest_level(src, "bare")
 
 
+def test_zarr_extent() -> None:
+    """Bounds come from the level's shape, scale and translation, in µm."""
+    shifted = ome(unit="nanometer")
+    shifted["multiscales"][0]["datasets"][0]["coordinateTransformations"].append({
+        "type": "translation",
+        "translation": [0, 0, 100, 0, 0],
+    })
+    shape = json.dumps({"shape": [1, 1, 10, 8, 4]}).encode()
+    files = {
+        "um/.zattrs": json.dumps(ome()).encode(),
+        "um/0/.zarray": shape,
+        "nm/.zattrs": json.dumps(shifted).encode(),
+        "nm/0/.zarray": shape,
+        "ft/.zattrs": json.dumps(ome(unit="foot")).encode(),
+        "ft/0/.zarray": shape,
+    }
+    src = MemorySource(files)
+    assert zarr.extent_um(src, "um") == {"z": (0.0, 20.0), "y": (0.0, 4.0), "x": (0.0, 2.0)}
+    assert zarr.extent_um(src, "nm")["z"] == pytest.approx((0.1, 0.12))
+    with pytest.raises(SourceError, match="no pyramid level 3"):
+        zarr.extent_um(src, "um", 3)
+    with pytest.raises(SourceError, match="unsupported unit 'foot'"):
+        zarr.extent_um(src, "ft")
+
+
+def test_views_centre_on_the_volume(ctx: RenderContext) -> None:
+    """A view with images and no camera is centred on the first image volume."""
+    ctx.source.files["s3://b/r1/ch_405.zarr/0/.zarray"] = json.dumps({
+        "shape": [1, 1, 10, 8, 4]
+    }).encode()
+    b = Builder()
+    run_steps([{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], ctx, b)
+    assert b.default_center == [1.0, 2.0, 10.0]
+    assert assemble(b, ["t", "c", "z", "y", "x"])["position"][:3] == [1.0, 2.0, 10.0]
+
+
 def test_zarr_chunks() -> None:
     """Chunks decode with filters and no compressor; empty samples have no window."""
     values = np.arange(64, dtype="<u2").reshape(1, 1, 4, 4, 4)

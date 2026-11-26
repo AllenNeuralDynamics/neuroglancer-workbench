@@ -364,6 +364,7 @@ def test_review_flow_hcr(wb: Workbench) -> None:
     assert wb._viewer.state["selectedLayer"] == {"layer": "R2 review", "visible": True}
     assert "region_quality: 0 regions" in wb._viewer.status[STATUS_KEY]
     with pytest.raises(ReviewError, match="no position"):
+        wb._viewer.state.pop("position")  # e.g. a pasted link without a camera
         wb.mark_region({"alignment": "bad"})
     marked = wb.mark_region({"alignment": "bad", "gene": "Tac"}, size_um=20, center_um=CELL_4_R2)
     assert marked["summary"]["labels"]["alignment"] == {"bad": 1}

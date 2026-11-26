@@ -155,7 +155,7 @@ def assemble(b: Builder, axes: list[str]) -> dict[str, Any]:
     centred = [p.view for p in b.panels if p.view.get("center")]
     main = (centred[0] if centred else b.panels[0].view) if b.panels else b.view
     state: dict[str, Any] = {"dimensions": dims}
-    center = main.get("center") or _first_annotation(b.layers)
+    center = main.get("center") or _first_annotation(b.layers) or b.default_center
     if center:
         state["position"] = _position(center, extra)
     if main.get("zoom_um"):

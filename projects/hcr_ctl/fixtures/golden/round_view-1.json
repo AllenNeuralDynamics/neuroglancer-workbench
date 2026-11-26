@@ -117,6 +117,13 @@
    }
   ],
   "layout": "xy",
+  "position": [
+   1133.9946948302613,
+   1135.5875560979862,
+   602.5,
+   0.5,
+   0.5
+  ],
   "showAxisLines": false,
   "showDefaultAnnotations": false,
   "showScaleBar": true

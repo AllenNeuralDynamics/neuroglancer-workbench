@@ -85,6 +85,48 @@ def voxel_size_um(source: DataSource, url: str, level: int) -> dict[str, float]:
     return sizes
 
 
+def extent_um(source: DataSource, url: str, level: int = 0) -> dict[str, tuple[float, float]]:
+    """Return the physical bounds of each space axis of an OME-Zarr store.
+
+    Parameters
+    ----------
+    source : DataSource
+        Where to read from.
+    url : str
+        OME-Zarr store URL.
+    level : int
+        Pyramid level to read the shape of.
+
+    Returns
+    -------
+    dict[str, tuple[float, float]]
+        Axis name -> (start, stop) in µm, from the level's shape, scale and translation.
+
+    Raises
+    ------
+    SourceError
+        If the metadata can't be read or a unit is unknown.
+    """
+    ms = _multiscale(read_json(source, f"{url}/.zattrs"), url)
+    try:
+        dataset = ms["datasets"][level]
+    except IndexError:
+        raise SourceError(f"{url} has no pyramid level {level}") from None
+    transforms = {t["type"]: t for t in dataset["coordinateTransformations"]}
+    scale = transforms["scale"]["scale"]
+    offset = transforms.get("translation", {}).get("translation", [0.0] * len(scale))
+    shape = read_json(source, f"{url}/{dataset['path']}/.zarray")["shape"]
+    bounds = {}
+    for axis, n, step, start in zip(ms["axes"], shape, scale, offset):
+        if axis.get("type") == "space":
+            unit = axis.get("unit")
+            if unit not in _UNIT_TO_UM:
+                raise SourceError(f"{url}: unsupported unit {unit!r} on axis {axis['name']}")
+            factor = _UNIT_TO_UM[unit]
+            bounds[axis["name"]] = (start * factor, (start + n * step) * factor)
+    return bounds
+
+
 def coarsest_level(source: DataSource, url: str) -> int:
     """Return the index of the coarsest pyramid level.
 

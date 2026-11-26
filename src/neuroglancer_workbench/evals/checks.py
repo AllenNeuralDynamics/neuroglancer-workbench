@@ -44,6 +44,8 @@ class ToolCall:
         Time the tool took.
     data : Any
         The result parsed as JSON, if it was JSON.
+    turn : int
+        Index of the user turn it belongs to.
     """
 
     name: str
@@ -52,6 +54,7 @@ class ToolCall:
     text: str
     seconds: float = 0.0
     data: Any = None
+    turn: int = 0
 
 
 @dataclass
@@ -525,9 +528,9 @@ def answer(spec: dict[str, Any], o: Outcome) -> list[str]:
     Parameters
     ----------
     spec : dict
-        ``contains`` (all), ``contains_any``, ``matches`` (regexes, all), ``not_contains``
-        and ``asks`` (asks the user for something: a question mark, or "please tell me",
-        "I need", "which mouse", ...).
+        ``contains`` (all), ``contains_any``, ``matches`` and ``not_matches`` (regexes),
+        ``not_contains`` and ``asks`` (asks the user for something: a question mark, or
+        "please tell me", "I need", "which mouse", ...).
     o : Outcome
         Run outcome.
 
@@ -546,6 +549,9 @@ def answer(spec: dict[str, Any], o: Outcome) -> list[str]:
     for pattern in spec.get("matches", []):
         if not re.search(pattern, o.answer, re.I):
             out.append(f"answer doesn't match {pattern!r}")
+    for pattern in spec.get("not_matches", []):
+        if re.search(pattern, o.answer, re.I):
+            out.append(f"answer matches {pattern!r}")
     for word in spec.get("not_contains", []):
         if str(word).lower() in text:
             out.append(f"answer mentions {word!r}")

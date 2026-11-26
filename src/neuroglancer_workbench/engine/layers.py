@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from neuroglancer_workbench.packs.models import GridRef
+
 from . import zarr
 from .context import EngineError, RenderContext
 from .sources import SourceError
@@ -66,6 +68,8 @@ class Builder:
         Panel arrangement (``type``, ``max_cols``).
     reviews : list[dict]
         Review layers: ``layer`` name, ``schema`` id and the ``variables`` it was made with.
+    default_center : list[float] or None
+        Centre of the first image volume, used when nothing else sets the camera.
     """
 
     layers: list[dict[str, Any]] = field(default_factory=list)
@@ -73,6 +77,7 @@ class Builder:
     view: dict[str, Any] = field(default_factory=dict)
     layout: dict[str, Any] | None = None
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    default_center: list[float] | None = None
 
     def add(self, layer: dict[str, Any], panel: Panel | None) -> None:
         """Add a layer, keeping names unique, and attach it to a panel.
@@ -336,6 +341,14 @@ def image_channels(
             "visible": bool(c.render(visible)),
         }
         b.add(layer, panel)
+    if b.default_center is None and c.project.assets[args["asset"]].format == "ome_zarr":
+        # Every channel shares the grid, so read it once (at the default channel).
+        # Neuroglancer centres a fresh view on the volume, but a live viewer keeps a
+        # (scrambled) earlier position, so states always carry their own.
+        try:
+            b.default_center = c.grid_center_um(GridRef(asset=args["asset"], level=0))
+        except SourceError:
+            pass
 
 
 def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:

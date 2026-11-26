@@ -53,6 +53,12 @@ def instructions(workbench: Workbench) -> str:
             continue
         info = workbench.describe_project(project["id"])
         lines.append(f"- {info['id']}: {info['name']}. Dataset key: {info['dataset_key']}.")
+        for name, entity in workbench.pack(info["id"]).project.entities.items():
+            if entity.label_asset and len(entity.key) == 1:
+                lines.append(
+                    f"  Segment ids in {entity.label_asset} layers are {name} "
+                    f"{entity.key[0]} values: a selected segment 4 is {name} {entity.key[0]} 4."
+                )
         for recipe in info["recipes"]:
             params = ", ".join(_signature(name, p) for name, p in recipe["params"].items())
             lines.append(f"  - {recipe['id']}({params}): {recipe['description']}")

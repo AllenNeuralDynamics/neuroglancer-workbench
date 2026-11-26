@@ -153,8 +153,9 @@ cases:
   - the resulting view: `recipe`, `layers` (`contains`, `not_contains`, `visible`, `hidden`; regexes), `segments`,
     `panels`, `annotations`, `centered_on`;
   - the review: `review` (`regions`, `labels`, `matching`), `exported`;
-  - the answer: `answer` (`contains`, `contains_any`, `matches` (regexes), `not_contains`, `asks`). Prefer
-    `matches` for numbers and ids: `contains: ["2"]` would also match "R2".
+  - the answer: `answer` (`contains`, `contains_any`, `matches` and `not_matches` (regexes), `not_contains`,
+    `asks`). Prefer regexes for numbers and ids: `contains: ["2"]` would also match "R2", and `not_contains: ["14"]`
+    would also match a temp path such as `tmp7oqs014x`.
 - **Write checks on outcomes, not paths.** A model may call `describe_project` first or pass a different but valid
   parameter; check the view it ends with. Keep `max_tool_calls` generous, since it is a budget, not the ideal.
 
@@ -169,4 +170,7 @@ cases:
   loaded as plain `zarr://` sources, and Neuroglancer reads their scales. Bare arrays (no OME metadata, e.g.
   masks) get a transform from their `grid` or `voxel_size`.
 - **Table coordinates:** voxel indices are converted to the centre of the voxel, `(i + 0.5) × size`.
+- **Camera:** a view's position comes from its `view` block's `center`, else the first annotation point, else the
+  centre of the first OME-Zarr image volume (read from level 0's `.zarray`; add it to fixtures). States always carry
+  a position, because a live viewer switching to a state without one keeps a scrambled earlier position.
 - **Output:** `ngw recipe render --json` prints the state, the warnings and the resolved parameters.

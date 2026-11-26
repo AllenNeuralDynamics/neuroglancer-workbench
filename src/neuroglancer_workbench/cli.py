@@ -410,12 +410,12 @@ def _eval_run(args: argparse.Namespace) -> int:
         return 3
     out = Path(args.out) if args.out else Path("evals/results") / time.strftime("%Y%m%d-%H%M%S")
     jsonl, report = evals.write_results(results, out)
-    print(f"\n{evals.report_markdown(results)}\nwrote {jsonl} and {report}")
+    print(f"\n{evals.report_markdown(results, details=False)}\nwrote {jsonl} and {report}")
     return 0 if all(r.passed for r in results) else 1
 
 
 def _eval_report(args: argparse.Namespace) -> int:
-    """Print the report for saved results.
+    """Print the report for saved results, or rewrite its ``report.md``.
 
     Parameters
     ----------
@@ -428,10 +428,73 @@ def _eval_report(args: argparse.Namespace) -> int:
         Always 0.
     """
     from neuroglancer_workbench import evals  # noqa: PLC0415
+    from neuroglancer_workbench.evals.shots import load_shots  # noqa: PLC0415
 
-    results = [r for path in args.results for r in evals.read_results(Path(path))]
-    print(evals.report_markdown(results))
+    paths = [Path(p) for p in args.results]
+    results = [r for path in paths for r in evals.read_results(path)]
+    text = evals.report_markdown(results, load_shots(paths[0].parent))
+    if args.write:
+        (paths[0].parent / "report.md").write_text(text, encoding="utf-8")
+        print(f"wrote {paths[0].parent / 'report.md'}")
+    else:
+        print(text)
     return 0
+
+
+def _eval_shots(args: argparse.Namespace) -> int:
+    """Screenshot the views eval runs ended with, then rewrite the report with them.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``eval shots`` arguments.
+
+    Returns
+    -------
+    int
+        0 if at least one view was captured, 1 otherwise.
+    """
+    from neuroglancer_workbench import evals  # noqa: PLC0415
+    from neuroglancer_workbench.evals.shots import take_screenshots  # noqa: PLC0415
+
+    path = Path(args.results)
+    results = evals.read_results(path)
+    width, height = (int(v) for v in args.size.lower().split("x"))
+    try:
+        viewer = LiveViewer(args.bind, args.port)
+    except ViewerError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(f"viewer: {viewer.url}  (open it in a browser and keep the tab visible)", flush=True)
+    if args.open:
+        webbrowser.open(viewer.url)
+
+    def progress(case: str, error: str | None) -> None:
+        """Print one line per case.
+
+        Parameters
+        ----------
+        case : str
+            Case.
+        error : str or None
+            Why it failed, or None.
+        """
+        print(f"{'FAIL' if error else 'shot'} {case}{'  ' + error if error else ''}", flush=True)
+
+    index = take_screenshots(
+        results,
+        path.parent,
+        viewer,
+        (width, height),
+        args.prefer,
+        timeout=args.timeout,
+        on_shot=progress,
+        redo=args.redo,
+    )
+    report = path.parent / "report.md"
+    report.write_text(evals.report_markdown(results, index), encoding="utf-8")
+    print(f"{len(index)} screenshots; wrote {report}")
+    return 0 if index else 1
 
 
 def _wait_forever() -> None:
@@ -618,9 +681,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--out", help="output folder (default: evals/results/<time>)")
     run.set_defaults(func=_eval_run)
-    report = eval_cmds.add_parser("report", help="re-render report.md from results.jsonl")
+    report = eval_cmds.add_parser("report", help="re-render the report from results.jsonl")
     report.add_argument("results", nargs="+", help="results.jsonl files (combined)")
+    report.add_argument(
+        "--write", action="store_true", help="rewrite report.md beside the first results file"
+    )
     report.set_defaults(func=_eval_report)
+    shots = eval_cmds.add_parser(
+        "shots", help="screenshot each case's final view in a live viewer, for the report"
+    )
+    shots.add_argument("results", help="results.jsonl")
+    shots.add_argument("--prefer", help="take views from this model when it passed (substring)")
+    shots.add_argument("--size", default="960x600", help="image size, WIDTHxHEIGHT")
+    shots.add_argument("--timeout", type=float, default=120.0, help="seconds per screenshot")
+    shots.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
+    shots.add_argument("--port", type=int, default=0, help="port (default: any free port)")
+    shots.add_argument("--open", action="store_true", help="open the viewer in a browser")
+    shots.add_argument(
+        "--redo", action="store_true", help="recapture cases that already have a screenshot"
+    )
+    shots.set_defaults(func=_eval_shots)
     return parser
 
 

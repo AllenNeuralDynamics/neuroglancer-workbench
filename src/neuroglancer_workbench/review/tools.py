@@ -138,7 +138,8 @@ class ReviewTools:
         # Select the review layer so Ctrl+click draws with its tool straight away.
         view.state["selectedLayer"] = {"layer": review.layer, "visible": True}
         regions = review.regions(view.state)
-        if regions and "position" not in view.state:
+        if regions and view.default_camera:
+            # Resume where the reviewer left off rather than at the volume's centre.
             extra = len(view.state.get("dimensions", {})) - 3
             view.state["position"] = [*map(float, regions[-1].center), *([0.5] * extra)]
         with self._lock:

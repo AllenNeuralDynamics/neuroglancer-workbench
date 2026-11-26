@@ -14,6 +14,7 @@ image or label data.
 | `s3/aind-open-data/HCR_800792_2026-03-12_…/processing_manifest.json` | R1 manifest (wavelength → gene) |
 | `s3/aind-open-data/HCR_800792_2026-03-18_…/processing_manifest.json` | R2 manifest |
 | `s3/…/image_tile_fusing/fused/channel_405.zarr/.zattrs` (R1, R2) | OME metadata of the 405 channel; gives each round's grid |
+| `s3/…/image_tile_fusing/fused/channel_405.zarr/0/.zarray` (R1, R2) | Level-0 shape; centres views that set no camera on the volume |
 | `s3/…/image_spot_spectral_unmixing/unmixed_cell_by_gene.csv` (R1, R2) | Cell-by-gene tables cut to cells 1, 4, 6, 14 and 59012 |
 
 The other channels' metadata and chunks are left out on purpose. Auto-contrast then falls back to

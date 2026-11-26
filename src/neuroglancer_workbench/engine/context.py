@@ -256,6 +256,25 @@ class RenderContext:
             ("vox", url, grid.level), lambda: zarr.voxel_size_um(self.source, url, grid.level)
         )
 
+    def grid_center_um(self, grid: GridRef) -> list[float]:
+        """Centre of another asset's volume, as ``[x, y, z]`` µm.
+
+        Parameters
+        ----------
+        grid : GridRef
+            Asset and level.
+
+        Returns
+        -------
+        list[float]
+            The midpoint of its bounds; raises ``SourceError`` if they can't be read.
+        """
+        url = self.asset_url(grid.asset)
+        bounds = self.memo(
+            ("extent", url, grid.level), lambda: zarr.extent_um(self.source, url, grid.level)
+        )
+        return [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
+
     def asset_voxel_size(self, name: str) -> dict[str, float]:
         """Voxel size of an image or segmentation asset at its stored resolution.
 

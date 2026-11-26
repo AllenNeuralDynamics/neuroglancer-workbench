@@ -154,12 +154,17 @@ uv run ngw eval run --offline --models haiku,sonnet,opus,fable --repeat 3 \
     --env-file ../.env --key-env ANTHROPIC_API_KEY_NGWB_DEV     # the model matrix
 uv run ngw eval run --offline --models haiku --only review      # regex on case id or tag
 uv run ngw eval report evals/results/<run>/results.jsonl
+uv run ngw eval shots evals/results/<run>/results.jsonl --prefer haiku   # open the printed viewer URL in a browser
 ```
 
-- **Output:** `evals/results/<time>/results.jsonl` (one record per run, with tool calls, tokens, timings and
-  failures) and `report.md`.
+- **Output:** `evals/results/<time>/results.jsonl` (one record per run, with each turn's prompt and answer, tool
+  calls, tokens, timings, failures and the final view state) and `report.md`.
 - **Report:** per model pass@1, pass^k (every repeat passed), tool calls, p50/p95 seconds (split into model and tool
-  time), tokens and USD per task; then a case × model matrix and the failures.
+  time), tokens and USD per task; then a case × model matrix, the failures, and a section per case with its
+  description, prompt, checks and each model's tool calls and answer.
+- **Screenshots:** `ngw eval shots` replays one passing run's final view per case in a live viewer and captures it
+  for the report. Keep the browser tab visible; a rerun captures only missing cases (`--redo` for all).
+- **Example:** [docs/evals/2026-11-26-haiku-sonnet/report.md](docs/evals/2026-11-26-haiku-sonnet/report.md).
 - **Stopping early:** a rejected key or an empty account stops the matrix (exit 3) instead of failing every case.
 - **Offline vs online:** `--offline` reads the pack fixtures (fast, deterministic; renders note fallback contrast).
   Without it, tools read public S3 through the shared cache.

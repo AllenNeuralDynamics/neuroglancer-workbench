@@ -13,6 +13,7 @@ import httpx2
 import pytest
 
 import neuroglancer_workbench.evals as evals
+from neuroglancer_workbench import cli
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.engine import HttpSource
 from neuroglancer_workbench.evals import (
@@ -33,6 +34,7 @@ from neuroglancer_workbench.evals import (
     run_case,
     run_checks,
     run_matrix,
+    shots,
     summarize_results,
     write_results,
 )
@@ -288,7 +290,9 @@ def test_online_workbench(tmp_path: Path) -> None:
 def test_reports(tmp_path: Path) -> None:
     """Summaries, the markdown report, and the JSONL round trip."""
     results = [
-        Result("p/a", "m1", 0, True, seconds=1.0, cost_usd=0.01, tool_calls=[{"name": "x"}]),
+        Result(
+            "p/a", "m1", 0, True, seconds=1.0, cost_usd=0.01, tool_calls=[{"name": "x", "ok": True}]
+        ),
         Result("p/a", "m1", 1, False, ["answer: no"], seconds=3.0, cost_usd=0.03),
         Result("p/b", "m2", 0, True, seconds=2.0),
     ]
@@ -387,6 +391,7 @@ def cell_outcome(tmp_path: Path) -> Outcome:
         ({"answer": {"contains": ["R3"]}}, "doesn't mention 'R3'"),
         ({"answer": {"contains_any": ["R3", "R4"]}}, "none of"),
         ({"answer": {"matches": [r"\bR3\b"]}}, "doesn't match"),
+        ({"answer": {"not_matches": [r"\bcell\b"]}}, "answer matches"),
         ({"answer": {"not_contains": ["cell"]}}, "mentions 'cell'"),
         ({"answer": {"asks": True}}, "doesn't ask"),
         ({"bogus": 1}, "unknown check 'bogus'"),
@@ -735,3 +740,211 @@ def test_results_json_is_plain(tmp_path: Path) -> None:
     results = anyio.run(run_matrix, [_case()], [ScriptedModel], PROJECTS, 1, True)
     jsonl, _ = write_results(results, tmp_path)
     assert json.loads(jsonl.read_text(encoding="utf-8"))["passed"] is True
+
+
+# --- screenshots and case details ----------------------------------------------------------
+
+
+class ShotViewer:
+    """Stands in for the live viewer when taking screenshots."""
+
+    url = "http://127.0.0.1:1/v/x/"
+
+    def __init__(self, fail: set[str] | None = None) -> None:
+        """Start empty.
+
+        Parameters
+        ----------
+        fail : set[str] or None
+            Layer names whose views fail to capture.
+        """
+        self.fail = fail or set()
+        self.shown: list[dict[str, Any]] = []
+        self.timeouts: list[float] = []
+
+    def show(self, state: dict[str, Any]) -> None:
+        """Record the view.
+
+        Parameters
+        ----------
+        state : dict
+            State.
+        """
+        self.shown.append(state)
+
+    def screenshot(self, size: tuple[int, int], timeout: float) -> bytes:
+        """Return a fake PNG, or fail for some views.
+
+        Parameters
+        ----------
+        size : tuple[int, int]
+            Size.
+        timeout : float
+            Timeout.
+
+        Returns
+        -------
+        bytes
+            Image bytes.
+
+        Raises
+        ------
+        ViewerError
+            For views listed in ``fail``.
+        """
+        self.timeouts.append(timeout)
+        if self.shown[-1]["layers"][0]["name"] in self.fail:
+            raise ViewerError("no browser")
+        return b"png" + bytes(size[0] % 256 for _ in range(1))
+
+
+def _run(case: str, model: str, passed: bool = True, layer: str | None = "a", **kw: Any) -> Result:  # noqa: ANN401
+    """Make a result with an optional final view.
+
+    Parameters
+    ----------
+    case : str
+        Case.
+    model : str
+        Model.
+    passed : bool
+        Passed.
+    layer : str or None
+        Layer name of the final view; None for no view.
+    **kw : Any
+        Other fields.
+
+    Returns
+    -------
+    Result
+        The result.
+    """
+    state = {"layers": [{"name": layer}]} if layer else None
+    return Result(case, model, 0, passed, final_state=state, **kw)
+
+
+def test_screenshots(tmp_path: Path) -> None:
+    """One passing run with a view per case is captured, preferring a model; misses are skipped."""
+    results = [
+        _run("p/a", "sonnet", layer="sonnet view"),
+        _run("p/a", "haiku", layer="haiku view"),
+        _run("p/b", "haiku", passed=False),
+        _run("p/b", "sonnet", layer="bad"),
+        _run("p/c", "haiku", layer=None),
+    ]
+    assert list(shots.pick_runs(results)) == ["p/a", "p/b"]
+    assert shots.pick_runs(results)["p/a"].model == "sonnet"
+    assert shots.pick_runs(results, "haiku")["p/a"].model == "haiku"
+    viewer, seen = ShotViewer(fail={"bad"}), []
+    index = shots.take_screenshots(
+        results,
+        tmp_path,
+        viewer,
+        (10, 5),
+        "haiku",
+        settle=0,
+        on_shot=lambda c, e: seen.append((c, e)),
+    )
+    assert index == {"p/a": {"file": "shots/p__a.png", "model": "haiku", "repeat": 0}}
+    assert seen == [("p/a", None), ("p/b", "no browser")]
+    assert viewer.timeouts == [600.0, 120.0, 120.0]
+    assert shots.load_shots(tmp_path) == index
+    again = ShotViewer()
+    assert list(shots.take_screenshots(results, tmp_path, again, settle=0, tries=1)) == [
+        "p/a",
+        "p/b",
+    ]
+    assert [s["layers"][0]["name"] for s in again.shown] == ["bad"]
+    (tmp_path / "shots" / "p__b.png").unlink()
+    (tmp_path / "shots" / "p__a.png").unlink()
+    assert shots.load_shots(tmp_path) == {}
+    assert shots.load_shots(tmp_path / "none") == {}
+    shots.take_screenshots(results[:1], tmp_path / "quiet", ShotViewer(), settle=0)
+
+
+def test_case_details() -> None:
+    """Each case gets its description, prompts, checks, screenshot and per-model runs."""
+    calls = [
+        {"name": "run_recipe", "ok": True, "turn": 0},
+        {"name": "get_view", "ok": False, "turn": 1},
+    ]
+    turns = [{"user": "go", "answer": "ok"}, {"user": "again", "answer": "a | b\nc"}]
+    results = [
+        Result(
+            "p/a",
+            "m1",
+            0,
+            True,
+            tool_calls=calls,
+            turns=turns,
+            answer="a | b\nc",
+            description="Do a.",
+            tags=["nav"],
+            checks=[{"panels": 2}],
+        ),
+        Result("p/a", "m1", 1, False, turns=turns),
+        Result("p/b", "m2", 0, True, tool_calls=calls[:1], turns=turns[:1], answer="x" * 300),
+        Result("p/c", "m1", 0, True, turns=turns[:1]),
+    ]
+    text = report_markdown(
+        results,
+        {
+            "p/a": {
+                "file": "shots/p__a.png",
+                "model": "m1",
+                "repeat": 0,
+                "note": "From the browser.",
+            }
+        },
+    )
+    assert "*Final view of m1, run 0. From the browser.*" in text
+    assert "### a\n\nDo a. *(nav)*\n\n> **User:** go  \n> **User:** again  " in text
+    assert "Checks: `panels: 2`" in text and "![p/a](shots/p__a.png)" in text
+    assert "| m1 | 1/2 | T1: run_recipe; T2: get_view ✗ | a \\| b c |" in text
+    assert "| m2 | 1/1 | run_recipe | " + "x" * 239 + "… |" in text
+    assert "| m1 | 1/1 | (none) |" in text
+    assert "## What was tested" not in report_markdown(results, details=False)
+
+
+def test_cli_eval_shots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``ngw eval shots`` captures views and rewrites the report; ``report --write`` keeps them."""
+    jsonl, _ = write_results([_run("p/a", "haiku", description="Do a.")], tmp_path)
+    monkeypatch.setattr(cli, "LiveViewer", lambda bind, port: ShotViewer())
+    monkeypatch.setattr(shots.time, "sleep", lambda _s: None)
+    opened = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    assert main(["eval", "shots", str(jsonl), "--size", "10x5", "--open"]) == 0
+    assert opened == [ShotViewer.url] and "shot p/a" in capsys.readouterr().out
+    report = tmp_path / "report.md"
+    assert "![p/a](shots/p__a.png)" in report.read_text(encoding="utf-8")
+    report.unlink()
+    assert main(["eval", "report", str(jsonl), "--write"]) == 0
+    assert "![p/a](shots/p__a.png)" in report.read_text(encoding="utf-8")
+    monkeypatch.setattr(cli, "LiveViewer", lambda bind, port: ShotViewer(fail={"a"}))
+    assert main(["eval", "shots", str(jsonl)]) == 0
+    assert "shot p/a" not in capsys.readouterr().out
+    assert main(["eval", "shots", str(jsonl), "--redo"]) == 1
+    assert "FAIL p/a  no browser" in capsys.readouterr().out
+
+    def broken(bind: str, port: int) -> Any:  # noqa: ANN401
+        """Fail to start.
+
+        Parameters
+        ----------
+        bind : str
+            Address.
+        port : int
+            Port.
+
+        Raises
+        ------
+        ViewerError
+            Always.
+        """
+        raise ViewerError("needs the live extra")
+
+    monkeypatch.setattr(cli, "LiveViewer", broken)
+    assert main(["eval", "shots", str(jsonl)]) == 1
+    assert "needs the live extra" in capsys.readouterr().err

@@ -35,6 +35,8 @@ class View:
         Pack, recipe and resolved parameters, for provenance.
     reviews : list[dict[str, Any]]
         Review layers in the view (``layer``, ``schema``, ``variables``).
+    default_camera : bool
+        No block set the camera: the position is the volume's centre, or absent.
     """
 
     state: dict[str, Any]
@@ -42,6 +44,7 @@ class View:
     warnings: list[str] = field(default_factory=list)
     ran_with: dict[str, Any] = field(default_factory=dict)
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    default_camera: bool = False
 
 
 def _scalar(kind: str, value: Any, name: str) -> Any:  # noqa: ANN401
@@ -213,4 +216,13 @@ def render_recipe(
         raise EngineError(f"{recipe_id}: {err}") from err
     state = assemble(builder, pack.project.coordinates.axes)
     ran_with = {"pack": pack.project.id, "recipe": recipe_id, "params": values}
-    return View(state, state_url(state, viewer_url), ctx.warnings, ran_with, builder.reviews)
+    position = state.get("position", [])[:3]
+    default_camera = not position or position == builder.default_center
+    return View(
+        state,
+        state_url(state, viewer_url),
+        ctx.warnings,
+        ran_with,
+        builder.reviews,
+        default_camera,
+    )

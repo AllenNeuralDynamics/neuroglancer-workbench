@@ -29,6 +29,7 @@ CONTEXT = (
     "open in their browser, so new views appear there by themselves. Keep answers short."
 )
 TOOL_TEXT_LIMIT = 20_000
+STATE_LIMIT = 1_000_000  # characters of final-state JSON kept per run (for screenshots)
 
 
 @dataclass
@@ -59,6 +60,16 @@ class Result:
         Time in the model, in tools, and in total.
     cost_usd : float or None
         Price of the run, when the model's price is known.
+    description : str
+        What the case tests.
+    tags : list[str]
+        Case tags.
+    turns : list[dict]
+        ``user`` and ``answer`` of each turn.
+    checks : list[dict]
+        The case's checks.
+    final_state : dict or None
+        The view the run ended with (None when there was none, or it was too large).
     """
 
     case: str
@@ -76,6 +87,11 @@ class Result:
     tool_seconds: float = 0.0
     seconds: float = 0.0
     cost_usd: float | None = None
+    description: str = ""
+    tags: list[str] = field(default_factory=list)
+    turns: list[dict[str, str]] = field(default_factory=list)
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    final_state: dict[str, Any] | None = None
 
 
 def _tool_result(result: Any) -> tuple[list[dict[str, Any]], str]:  # noqa: ANN401
@@ -181,7 +197,14 @@ async def run_case(case: Case, model: Model, wb: Workbench, repeat: int = 0) -> 
     """
     from mcp import Client  # noqa: PLC0415 - optional dependency
 
-    result = Result(f"{case.project}/{case.id}", model.name, repeat)
+    result = Result(
+        f"{case.project}/{case.id}",
+        model.name,
+        repeat,
+        description=case.description,
+        tags=case.tags,
+        checks=case.checks,
+    )
     outcome = Outcome(wb, case.project)
     start = time.perf_counter()
     try:
@@ -213,11 +236,19 @@ async def run_case(case: Case, model: Model, wb: Workbench, repeat: int = 0) -> 
         result.failures = run_checks(case.checks, outcome)
         result.passed = not result.failures
     result.answer = outcome.answer[:2000]
+    result.turns = [
+        {"user": turn.user, "answer": answer[:2000]}
+        for turn, answer in zip(case.turns, outcome.answers)
+    ]
+    state = outcome.state()
+    if state.get("layers") and len(json.dumps(state)) <= STATE_LIMIT:
+        result.final_state = state
     result.tool_calls = [
         {
             "name": c.name,
             "args": c.args,
             "ok": c.ok,
+            "turn": c.turn,
             "seconds": round(c.seconds, 3),
             "chars": len(c.text),
             **({} if c.ok else {"error": c.text[:500]}),
@@ -295,7 +326,13 @@ async def _turn(
                 data = None
             outcome.calls.append(
                 ToolCall(
-                    use["name"], use.get("input") or {}, not called.is_error, text, seconds, data
+                    use["name"],
+                    use.get("input") or {},
+                    not called.is_error,
+                    text,
+                    seconds,
+                    data,
+                    turn=len(outcome.answers),
                 )
             )
             results.append({
@@ -461,13 +498,130 @@ def summarize_results(results: list[Result]) -> list[dict[str, Any]]:
     return rows
 
 
-def report_markdown(results: list[Result]) -> str:
-    """Render results as markdown: the model table, a pass matrix, and failures.
+def _one_line(text: str, limit: int = 240) -> str:
+    """Squeeze text into one markdown table cell.
+
+    Parameters
+    ----------
+    text : str
+        Text.
+    limit : int
+        Maximum characters.
+
+    Returns
+    -------
+    str
+        Single-line text with pipes escaped.
+    """
+    flat = " ".join(text.split()).replace("|", "\\|")
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def _tool_path(run: Result) -> str:
+    """Summarize a run's tool calls, per turn; failed calls are marked ✗.
+
+    Parameters
+    ----------
+    run : Result
+        A run.
+
+    Returns
+    -------
+    str
+        E.g. ``run_recipe → get_view`` or ``T1: run_recipe; T2: run_recipe``.
+    """
+    turns: dict[int, list[str]] = {}
+    for call in run.tool_calls:
+        turns.setdefault(call.get("turn", 0), []).append(
+            call["name"] + ("" if call["ok"] else " ✗")
+        )
+    if not turns:
+        return "(none)"
+    if len(run.turns) <= 1:
+        return " → ".join(turns.get(0, []))
+    return "; ".join(f"T{t + 1}: {' → '.join(names)}" for t, names in sorted(turns.items()))
+
+
+def _case_details(
+    results: list[Result], models: list[str], shots: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Render one section per case: what it tests, the prompt, a screenshot, each model's run.
 
     Parameters
     ----------
     results : list[Result]
         Results.
+    models : list[str]
+        Models, in table order.
+    shots : dict[str, dict]
+        Case -> screenshot file, model and repeat.
+
+    Returns
+    -------
+    list[str]
+        Markdown lines.
+    """
+    lines = [
+        "",
+        "## What was tested",
+        "",
+        "Each case is a request a scientist might make. A run passes when the checks on the",
+        "resulting view, review or answer all hold. Screenshots show the view a passing run ended",
+        "with, re-rendered on the real data (offline runs use fallback contrast).",
+    ]
+    for case in dict.fromkeys(r.case for r in results):
+        runs = [r for r in results if r.case == case]
+        first = runs[0]
+        tags = f" *({', '.join(first.tags)})*" if first.tags else ""
+        lines += ["", f"### {case.split('/', 1)[-1]}", "", f"{first.description}{tags}", ""]
+        for turn in first.turns:
+            lines.append(f"> **User:** {turn['user']}  ")
+        if first.checks:
+            checks = " · ".join(
+                f"`{name}: {json.dumps(spec, separators=(',', ':'))}`"
+                for check in first.checks
+                for name, spec in check.items()
+            )
+            lines += ["", f"Checks: {checks}"]
+        if case in shots:
+            shot = shots[case]
+            note = f" {shot['note']}" if shot.get("note") else ""
+            lines += [
+                "",
+                f"![{case}]({shot['file']})",
+                "",
+                f"*Final view of {shot['model']}, run {shot['repeat']}.{note}*",
+            ]
+        lines += [
+            "",
+            "| model | passed | tool calls (run 0) | answer (run 0) |",
+            "|---|---|---|---|",
+        ]
+        for model in models:
+            mine = [r for r in runs if r.model == model]
+            if not mine:
+                continue
+            run = mine[0]
+            lines.append(
+                f"| {model} | {sum(r.passed for r in mine)}/{len(mine)} | {_tool_path(run)} | "
+                f"{_one_line(run.answer)} |"
+            )
+    return lines
+
+
+def report_markdown(
+    results: list[Result], shots: dict[str, dict[str, Any]] | None = None, details: bool = True
+) -> str:
+    """Render results as markdown: the model table, a pass matrix, failures, and case details.
+
+    Parameters
+    ----------
+    results : list[Result]
+        Results.
+    shots : dict[str, dict] or None
+        Screenshots per case (see :func:`~neuroglancer_workbench.evals.shots.load_shots`).
+    details : bool
+        Add a section per case (description, prompt, screenshot, each model's run).
 
     Returns
     -------
@@ -506,10 +660,14 @@ def report_markdown(results: list[Result]) -> str:
         lines += ["", "## Failures", ""]
         for r in failed:
             lines.append(f"- **{r.case}** ({r.model}, run {r.repeat}): " + "; ".join(r.failures))
+    if details:
+        lines += _case_details(results, models, shots or {})
     return "\n".join(lines) + "\n"
 
 
-def write_results(results: list[Result], out_dir: Path) -> tuple[Path, Path]:
+def write_results(
+    results: list[Result], out_dir: Path, shots: dict[str, dict[str, Any]] | None = None
+) -> tuple[Path, Path]:
     """Write ``results.jsonl`` and ``report.md``.
 
     Parameters
@@ -518,6 +676,8 @@ def write_results(results: list[Result], out_dir: Path) -> tuple[Path, Path]:
         Results.
     out_dir : Path
         Output folder (created).
+    shots : dict[str, dict] or None
+        Screenshots per case, for the report.
 
     Returns
     -------
@@ -528,7 +688,7 @@ def write_results(results: list[Result], out_dir: Path) -> tuple[Path, Path]:
     jsonl = out_dir / "results.jsonl"
     jsonl.write_text("".join(json.dumps(asdict(r)) + "\n" for r in results), encoding="utf-8")
     report = out_dir / "report.md"
-    report.write_text(report_markdown(results), encoding="utf-8")
+    report.write_text(report_markdown(results, shots), encoding="utf-8")
     return jsonl, report
 
 

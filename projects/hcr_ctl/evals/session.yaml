@@ -15,7 +15,7 @@ cases:
     checks:
       - tool_called: get_view
       - tool_not_called: run_recipe
-      - answer: {matches: ['cell[\s_]*(id)?\W*4(?![\w.])']}
+      - answer: {matches: ['(cell|segment)[\s_]*(id|label)?\W*4(?!\w|\.\d)']}
       - max_tool_calls: 3
 
   - id: share
