@@ -33,12 +33,15 @@ class View:
         Things the caller (or the agent) should tell the user.
     ran_with : dict[str, Any]
         Pack, recipe and resolved parameters, for provenance.
+    reviews : list[dict[str, Any]]
+        Review layers in the view (``layer``, ``schema``, ``variables``).
     """
 
     state: dict[str, Any]
     url: str
     warnings: list[str] = field(default_factory=list)
     ran_with: dict[str, Any] = field(default_factory=dict)
+    reviews: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _scalar(kind: str, value: Any, name: str) -> Any:  # noqa: ANN401
@@ -210,4 +213,4 @@ def render_recipe(
         raise EngineError(f"{recipe_id}: {err}") from err
     state = assemble(builder, pack.project.coordinates.axes)
     ran_with = {"pack": pack.project.id, "recipe": recipe_id, "params": values}
-    return View(state, state_url(state, viewer_url), ctx.warnings, ran_with)
+    return View(state, state_url(state, viewer_url), ctx.warnings, ran_with, builder.reviews)

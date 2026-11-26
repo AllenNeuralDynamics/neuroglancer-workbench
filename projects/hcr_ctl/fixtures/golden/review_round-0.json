@@ -44,6 +44,7 @@
     "annotationProperties": [
      {
       "enum_labels": [
+       "unset",
        "good",
        "marginal",
        "bad"
@@ -51,13 +52,15 @@
       "enum_values": [
        0,
        1,
-       2
+       2,
+       3
       ],
       "id": "alignment",
       "type": "uint8"
      },
      {
       "enum_labels": [
+       "unset",
        "strong",
        "weak",
        "absent",
@@ -67,13 +70,15 @@
        0,
        1,
        2,
-       3
+       3,
+       4
       ],
       "id": "expression",
       "type": "uint8"
      },
      {
       "enum_labels": [
+       "unset",
        "low",
        "medium",
        "high"
@@ -81,7 +86,8 @@
       "enum_values": [
        0,
        1,
-       2
+       2,
+       3
       ],
       "id": "confidence",
       "type": "uint8"
@@ -119,8 +125,6 @@
   "showScaleBar": true
  },
  "warnings": [
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]",
-  "review field 'gene' is text: record it in each annotation's description",
-  "review field 'note' is text: record it in each annotation's description"
+  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]"
  ]
 }

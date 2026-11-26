@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ from tests.test_viewers import FakeS3
 PROJECTS = Path(__file__).parents[1] / "projects"
 FIXTURES = PROJECTS / "hcr_ctl" / "fixtures" / "data"
 CELL = {"mouse": "800792", "cell_id": 4, "round": "R2"}
+CELL_4_R2 = [283.41, 189.80, 124.5]  # µm, from the R2 cell table
 
 
 class FakeViewer:
@@ -37,6 +39,61 @@ class FakeViewer:
         self.state: dict[str, Any] = {}
         self.history: list[dict[str, Any]] = []
         self.fail_screenshot = False
+        self.keys: dict[str, Any] = {}
+        self.callbacks: list[Any] = []
+        self.status: dict[str, str | None] = {}
+
+    def edit(self, change: Any) -> dict[str, Any]:  # noqa: ANN401
+        """Apply a change to a copy of the state.
+
+        Parameters
+        ----------
+        change : Callable
+            State -> new state.
+
+        Returns
+        -------
+        dict
+            New state.
+        """
+        self.state = change(copy.deepcopy(self.state))
+        return self.state
+
+    def bind_key(self, key: str, action: str, handler: Any) -> None:  # noqa: ANN401, ARG002
+        """Remember a key handler.
+
+        Parameters
+        ----------
+        key : str
+            Key.
+        action : str
+            Action name.
+        handler : Callable
+            Handler.
+        """
+        self.keys[key] = handler
+
+    def on_change(self, callback: Any) -> None:  # noqa: ANN401
+        """Remember a change callback.
+
+        Parameters
+        ----------
+        callback : Callable
+            Callback.
+        """
+        self.callbacks.append(callback)
+
+    def set_status(self, key: str, text: str | None) -> None:
+        """Record a status message.
+
+        Parameters
+        ----------
+        key : str
+            Slot.
+        text : str or None
+            Message.
+        """
+        self.status[key] = text
 
     def show(self, state: dict[str, Any]) -> None:
         """Show a state, keeping the previous one.
@@ -100,13 +157,15 @@ def no_viewer() -> None:
 
 
 @pytest.fixture
-def wb(monkeypatch: pytest.MonkeyPatch) -> Workbench:
+def wb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Workbench:
     """Return a workbench over the shipped packs, reading hcr_ctl fixtures.
 
     Parameters
     ----------
     monkeypatch : pytest.MonkeyPatch
         Clears the link store setting.
+    tmp_path : Path
+        Holds saved reviews.
 
     Returns
     -------
@@ -114,7 +173,9 @@ def wb(monkeypatch: pytest.MonkeyPatch) -> Workbench:
         The session.
     """
     monkeypatch.delenv("NGW_LINK_STORE", raising=False)
-    return Workbench(PROJECTS, DirSource(FIXTURES), viewer_factory=FakeViewer)
+    return Workbench(
+        PROJECTS, DirSource(FIXTURES), viewer_factory=FakeViewer, review_dir=tmp_path / "reviews"
+    )
 
 
 # --- projects and datasets -----------------------------------------------------------------
@@ -284,11 +345,26 @@ def test_mcp_tools_over_the_protocol(wb: Workbench) -> None:
                 "share_link",
                 "undo",
                 "screenshot",
+                "start_review",
+                "mark_region",
+                "label_regions",
+                "review_summary",
+                "export_review",
+                "cells_in_regions",
             }
             calls = [
                 ("list_projects", {}),
                 ("describe_project", {"project": "hcr_ctl"}),
                 ("describe_dataset", {"project": "hcr_ctl", "dataset": "800792"}),
+                (
+                    "start_review",
+                    {"project": "hcr_ctl", "params": {"mouse": "800792", "round": "R2"}},
+                ),
+                ("mark_region", {"labels": {"alignment": "bad"}, "center_um": CELL_4_R2}),
+                ("label_regions", {"labels": {"confidence": "high"}, "last": 1}),
+                ("review_summary", {}),
+                ("export_review", {}),
+                ("cells_in_regions", {"where": {"alignment": "bad"}}),
                 ("run_recipe", {"project": "hcr_ctl", "recipe": "cell", "params": CELL}),
                 ("open_viewer", {}),
                 ("get_view", {}),

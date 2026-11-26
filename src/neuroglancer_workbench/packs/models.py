@@ -550,9 +550,37 @@ class ReviewSchemaSpec(StrictModel):
         Allowed annotation shapes.
     fields : dict[str, ReviewFieldSpec]
         Labelled fields.
+    grids : list[GridRef]
+        Image grids to give voxel bounds for in exports (e.g. level 0 and level 2), so regions
+        can be sliced straight out of the zarr stores.
+    hotkeys : str or None
+        Enum field that Alt+1…9 label in the live viewer (Alt+0 clears it); defaults to the
+        first enum field.
     """
 
     id: str = Field(pattern=SLUG_PATTERN)
     description: str
     geometry: list[Literal["point", "box", "ellipsoid", "line"]] = Field(min_length=1)
     fields: dict[str, ReviewFieldSpec] = Field(min_length=1)
+    grids: list[GridRef] = []
+    hotkeys: str | None = None
+
+    @model_validator(mode="after")
+    def _hotkey_field(self) -> ReviewSchemaSpec:
+        """Pick the hotkey field and check it is an enum.
+
+        Returns
+        -------
+        ReviewSchemaSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If ``hotkeys`` names a field that isn't an enum.
+        """
+        if self.hotkeys is None:
+            self.hotkeys = next((n for n, f in self.fields.items() if f.type == "enum"), None)
+        elif self.hotkeys not in self.fields or self.fields[self.hotkeys].type != "enum":
+            raise ValueError(f"hotkeys: '{self.hotkeys}' is not an enum field")
+        return self

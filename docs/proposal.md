@@ -481,6 +481,18 @@ Run from phase 1, on the MCP surface first.
   - The SDK is `mcp` 2.x (`MCPServer`, formerly FastMCP). Synchronous tools run in worker threads, so slow
     renders don't block the event loop.
 - **Still open:** the live viewer from a Code Ocean cloud workstation (`--bind 0.0.0.0` plus port forwarding).
+- **Region review (phase 3 core): go.** Checked in the browser on 800792 R2:
+  - Ctrl+click boxes and Alt+number labels on the hovered box.
+  - Autosave and resume.
+  - Agent `mark_region` and `label_regions` show up in the open page.
+  - Exports with level-0 and level-2 voxel slices; `cells_in_regions` found cell 59012 in a box around its R2
+    centroid, searching 115,632 cells in 1.6 s.
+  - Lessons:
+    - Neuroglancer gives new annotations property value 0, so enums reserve 0 for "unset".
+    - `ViewerState.to_json()` returns the live dict, so edits must copy it, or nothing is pushed.
+    - VS Code's built-in browser holds back the last server-sent event, so pushes are followed by a tiny config
+      update.
+    - Digit keys toggle layers, so review hotkeys use Alt.
 
 **Packaging:**
 - **New repo** in the AllenNeuralDynamics org (MIT), started from `aind-library-template` like v1. The 2.0 design

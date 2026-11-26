@@ -7,6 +7,8 @@ import io
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
+import numpy as np
+
 from neuroglancer_workbench.packs import Pack
 from neuroglancer_workbench.packs.models import GridRef
 from neuroglancer_workbench.packs.templates import render
@@ -407,6 +409,58 @@ class RenderContext:
             return None
         point = self.table_point_um(spec.table, rows[0], spec.centroid, spec.centroid_axes)
         return [point["x"], point["y"], point["z"]]
+
+    def entity_points(self, name: str) -> tuple[list[str], np.ndarray]:
+        """Every entity's centroid for the current variables, streamed from its table.
+
+        Rows repeating an entity (e.g. one row per cell and gene) keep the first centroid.
+
+        Parameters
+        ----------
+        name : str
+            Entity name.
+
+        Returns
+        -------
+        tuple[list[str], np.ndarray]
+            Keys (joined with ``-`` for multi-column keys) and an ``(n, 3)`` array of
+            ``[x, y, z]`` µm.
+
+        Raises
+        ------
+        EngineError
+            If the entity has no centroid table or the table can't be read this way.
+        """
+        spec = self.project.entities[name]
+        if not (spec.table and spec.centroid):
+            raise EngineError(f"entity '{name}' has no centroid table")
+        table = self.project.tables[spec.table]
+        if table.pending or table.format != "csv":
+            raise EngineError(f"table '{spec.table}' can't be streamed (pending or not CSV)")
+        data = self.source.read_bytes(self.asset_url_for(table.path))
+        reader = csv.reader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", newline=""))
+        header = next(reader)
+        try:
+            key_cols = [header.index(c) for c in spec.key]
+            xyz_cols = [header.index(c) for c in spec.centroid]
+        except ValueError as err:
+            raise EngineError(f"table '{spec.table}': {err}") from None
+        found: dict[str, list[float]] = {}
+        for row in reader:
+            key = "-".join(row[i] for i in key_cols)
+            if key not in found:
+                found[key] = [float(row[i]) for i in xyz_cols]
+        keys = list(found)
+        raw = np.array([found[k] for k in keys], dtype=float).reshape(-1, 3)
+        by_axis = dict(zip(spec.centroid_axes, raw.T))
+        coords = table.coordinates
+        if coords is not None and coords.units == "voxel":
+            size = self.grid_voxel_size(coords.grid)
+            um = {a: (by_axis[a] + 0.5) * size[a] for a in by_axis}
+        else:
+            factor = {"nm": 1e-3, "um": 1.0, "mm": 1e3}[coords.units if coords else "um"]
+            um = {a: by_axis[a] * factor for a in by_axis}
+        return keys, np.stack([um["x"], um["y"], um["z"]], axis=1)
 
 
 class _Namespace(Mapping):

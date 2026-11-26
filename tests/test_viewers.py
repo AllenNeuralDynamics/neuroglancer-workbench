@@ -28,6 +28,7 @@ from neuroglancer_workbench.viewers import (
     summarize,
 )
 from neuroglancer_workbench.viewers import links as links_module
+from neuroglancer_workbench.viewers.live import NUDGE_DELAY_S, NUDGE_KEY
 from tests.test_engine import MemorySource
 
 HCR = Path(__file__).parents[1] / "projects" / "hcr_ctl"
@@ -425,3 +426,71 @@ def test_wait_forever_stops_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(cli.time, "sleep", interrupt)
     cli._wait_forever()
+
+
+def test_live_viewer_edit_keys_and_status(live: LiveViewer) -> None:
+    """Edits are atomic and retried; key bindings and status messages reach the config."""
+    live.show({"layers": [], "layout": "xy"})
+    assert live.edit(lambda s: {**s, "layout": "yz"})["layout"] == "yz"
+    copy_ = live.state
+    copy_["layout"] = "changed"
+    assert live.state["layout"] == "yz"  # callers get copies
+
+    attempts: list[int] = []
+
+    def racing(state: dict[str, Any]) -> dict[str, Any]:
+        """Lose the first race against a browser edit.
+
+        Parameters
+        ----------
+        state : dict
+            State to change.
+
+        Returns
+        -------
+        dict
+            New state.
+        """
+        attempts.append(1)
+        if len(attempts) == 1:
+            live._viewer.set_state(live._ng.ViewerState(json_data={**live.state, "layout": "xz"}))
+        return {**state, "layout": "3d"}
+
+    live.edit(racing)
+    assert len(attempts) == 2 and live.state["layout"] == "3d"
+
+    def always_racing(state: dict[str, Any]) -> dict[str, Any]:
+        """Lose every race.
+
+        Parameters
+        ----------
+        state : dict
+            State to change.
+
+        Returns
+        -------
+        dict
+            The state unchanged.
+        """
+        attempts.append(1)
+        layout = f"xy-{len(attempts)}"
+        live._viewer.set_state(live._ng.ViewerState(json_data={**live.state, "layout": layout}))
+        return state
+
+    with pytest.raises(ViewerError, match="kept changing"):
+        live.edit(always_racing)
+
+    got: list[int] = []
+    live.bind_key("alt+digit1", "ngw-test", lambda action: got.append(1))
+    live.bind_key("alt+digit1", "ngw-test", lambda action: got.append(2))
+    live._viewer.actions.invoke("ngw-test", {"viewerState": {}})
+    assert got == [2]
+    assert live._viewer.config_state.state.input_event_bindings.viewer["alt+digit1"] == "ngw-test"
+    live.set_status("k", "hello")
+    assert live._viewer.config_state.state.status_messages["k"] == "hello"
+    live.set_status("k", None)
+    assert "k" not in live._viewer.config_state.state.status_messages
+    time.sleep(3 * NUDGE_DELAY_S)  # let the edits' own nudges finish
+    before = live._viewer.config_state.state.source_generations.get(NUDGE_KEY, 0)
+    live._nudge()
+    assert live._viewer.config_state.state.source_generations[NUDGE_KEY] == before + 1
