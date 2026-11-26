@@ -465,7 +465,8 @@ Run from phase 1, on the MCP surface first.
 
 **Phase 0 results so far** (checked in the browser on mouse 800792):
 - **Multi-panel layouts with unlinked positions: go.**
-  - A `row` of layer-group viewers, each with `position: {link: unlinked}`, renders.
+  - A `row` of layer-group viewers, each with `position: {link: unlinked}`, renders. *(2026-11: with three or more
+    panels, all but the last lose their position to the global one, so the engine writes `relative` links.)*
   - `cell_passport` shows the same cell centred in each round.
 - **Coordinate encoding:** global `x, y, z` (µm) plus `c`, `t`. Use plain `zarr://` sources for OME-Zarr. Bare
   arrays need `inputDimensions` scales; `outputDimensions`-only transforms are wrong.

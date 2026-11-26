@@ -172,5 +172,9 @@ cases:
 - **Table coordinates:** voxel indices are converted to the centre of the voxel, `(i + 0.5) × size`.
 - **Camera:** a view's position comes from its `view` block's `center`, else the first annotation point, else the
   centre of the first OME-Zarr image volume (read from level 0's `.zarray`; add it to fixtures). States always carry
-  a position, because a live viewer switching to a state without one keeps a scrambled earlier position.
+  a position, because a live viewer switching to a state without one keeps a scrambled earlier position
+  ([google/neuroglancer#885](https://github.com/google/neuroglancer/issues/885)).
+- **Per-panel positions:** a panel with `link: {position: unlinked}` is written with Neuroglancer's `relative` link.
+  With three or more `unlinked` panels, Neuroglancer gives all but the last the global position while layers load,
+  in live viewers and fresh links alike; `relative` panels keep their own. Panels still pan independently.
 - **Output:** `ngw recipe render --json` prints the state, the warnings and the resolved parameters.

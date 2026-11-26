@@ -80,7 +80,11 @@ def _group(p: Panel, extra: int) -> dict[str, Any]:
         "layout": p.view.get("layout", "xy"),
     }
     if p.link.get("position") == "unlinked" and p.view.get("center"):
-        group["position"] = {"link": "unlinked", "value": _position(p.view["center"], extra)}
+        # Encoded as "relative": Neuroglancer overwrites the unlinked positions of all but the
+        # last panel with the global one while layers load (fresh links and live updates
+        # alike), while a relative link restores each panel's own value. Panels still pan
+        # independently.
+        group["position"] = {"link": "relative", "value": _position(p.view["center"], extra)}
     if p.link.get("zoom") == "unlinked" and p.view.get("zoom_um"):
         scale = p.view["zoom_um"] / PANEL_PIXELS
         group["crossSectionScale"] = {"link": "unlinked", "value": scale}
