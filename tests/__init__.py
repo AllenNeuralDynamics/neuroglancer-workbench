@@ -1,1 +1,1 @@
-"""Testing library"""
+"""Tests for neuroglancer_workbench."""

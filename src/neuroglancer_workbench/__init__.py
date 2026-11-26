@@ -1,1 +1,1 @@
-"""Init package"""
+"""neuroglancer_workbench."""

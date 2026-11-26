@@ -1,0 +1,18 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: '4346961'
+_src_path: https://github.com/AllenNeuralDynamics/python-templates
+author_name: Neural Dynamics accelerator at the Allen Institute
+initial_version: 0.0.0
+level_of_support: Supported
+max_python_target_version: '3.13'
+min_python_target_version: '3.11'
+package_name: neuroglancer_workbench
+project_created_date: '2026-11-25'
+project_description: 'AIND-aware Neuroglancer toolkit: project packs of view recipes,
+    driven by MCP agents, notebooks and a light in-app agent'
+project_name: neuroglancer-workbench
+project_url: https://github.com/AllenNeuralDynamics/neuroglancer-workbench
+release_type: GitHub
+repo_visibility: private
+template_type: library-template
+

@@ -11,16 +11,14 @@ from importlib.metadata import version as get_version
 from os.path import abspath, dirname
 from pathlib import Path
 
-INSTITUTE_NAME = "Allen Institute for Neural Dynamics"
-
 current_year = date.today().year
 
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = Path(dirname(dirname(dirname(abspath(__file__))))).name
-copyright = f"{current_year}, {INSTITUTE_NAME}"
-author = INSTITUTE_NAME
+copyright = f"{current_year}, Neural Dynamics accelerator at the Allen Institute"
+author = "Neural Dynamics accelerator at the Allen Institute"
 release = get_version("neuroglancer-workbench")
 
 # -- General configuration ---------------------------------------------------
@@ -51,3 +49,4 @@ html_show_sphinx = False
 
 # If true, "(C) Copyright ..." is shown in the HTML footer. Default is True.
 html_show_copyright = False
+
