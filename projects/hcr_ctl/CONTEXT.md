@@ -56,7 +56,8 @@ on anything new.
   `z, y, x` are the cell's centroid in that round's **level-0 voxels**.
   - Checked: 12/12 sampled cells in R1 and in R2 of 800792 sit inside their own label.
   - **Don't use** `z_centroid / y_centroid / x_centroid` (or `centroid`). They don't index the masks (0/12).
-  - Cells with no spots in a round are absent from that round's table.
+  - Cells with no spots in a round are absent from that round's table. In `cell_passport` that round's panel
+    then has no centre, and the render warns. A fallback to `cell_centroids.npy` (R1 only) is not built yet.
 - **R1 only:** `cell_body_segmentation/cell_centroids.npy`, int64 `(n_cells, 4)` = `(z, y, x, cell_id)` in R1
   **level-2** voxels (9/12 sampled inside their own label; misses are irregular cells).
 
@@ -97,10 +98,24 @@ on anything new.
   - invlerp range 90–1200;
   - layer names `CH_<wl>:<gene>`.
 
+## Neuroglancer encoding (checked in the browser on 800792)
+
+- **Fused channels** are OME-Zarr groups. Load them as a plain `zarr://s3://…` source with no transform:
+  Neuroglancer reads the scales and makes the channel axis local (`c'`).
+- **Level-0 masks** (`segmentation_mask.zarr/0`) are bare arrays. They need a transform whose
+  `inputDimensions` `d0…d4` carry the fused level-0 voxel size. An `outputDimensions`-only transform puts them
+  at 1 unit per voxel, far from the images.
+- **Level-2 masks** (`segmentation_mask_orig_res.zarr`) are bare in R1 but OME groups in warped rounds. The
+  engine probes `.zattrs`.
+- **Global dimensions** are `x, y, z` (µm), `c`, `t`, as in the pipeline's own links. Declaring `c'` globally
+  makes Neuroglancer drop the position.
+- **Cell passport** for cell 59012 (R1 + R2) renders as two panels, each centred on the cell in its own round,
+  with the mask highlighted.
+
 ## Gotchas
 
 - The catalog can register one processed name under two Code Ocean asset ids (see 839909 R1). S3 paths are
   unaffected.
 - Reprocessed mice keep the previous epoch under `<mouse>-old` records. Always resolve through the catalog.
-- `co-asset://` paths in `project.yaml` name a file inside a Code Ocean data asset. The engine resolves them through
-  the Code Ocean API.
+- `co-asset://` paths in `project.yaml` name a file inside a Code Ocean data asset. Resolving them through the
+  Code Ocean API is planned. Until then the engine reports these tables, and parquet tables, as unsupported.

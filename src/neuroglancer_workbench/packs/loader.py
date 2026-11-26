@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 import yaml
 from pydantic import BaseModel, ValidationError
 
-from .blocks import BLOCKS
+from .blocks import ADAPTERS, BLOCKS
 from .models import (
     EntitySpec,
     PresetSpec,
@@ -498,6 +498,12 @@ def _check_project(p: ProjectSpec) -> list[str]:
             issues.append(f"project.yaml: assets.{name}.voxel_size: axes not in coordinates.axes")
     issues += [f"project.yaml: assets.{n}.path: refers back to itself" for n in _asset_cycles(deps)]
     issues += _check_grids(p)
+    issues += _check_domains(p)
+    if p.discovery.adapter not in ADAPTERS:
+        issues.append(
+            f"project.yaml: discovery.adapter: unknown adapter '{p.discovery.adapter}' "
+            f"(known: {sorted(ADAPTERS)})"
+        )
     if set(p.defaults) - set(p.variables):
         issues.append(
             f"project.yaml: defaults: {sorted(set(p.defaults) - set(p.variables))} not in variables"
@@ -520,6 +526,35 @@ def _check_project(p: ProjectSpec) -> list[str]:
             issues += _check_template(f"project.yaml: {name}.path", item.path, allowed, variables)
     for name, entity in p.entities.items():
         issues += _check_entity(name, entity, p)
+    return issues
+
+
+def _check_domains(p: ProjectSpec) -> list[str]:
+    """Check that each domain belongs to a variable and reads from a valid source.
+
+    Parameters
+    ----------
+    p : ProjectSpec
+        The parsed project.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues = []
+    variables = set(p.variables) | {p.discovery.key}
+    for name, domain in p.domains.items():
+        where = f"project.yaml: domains.{name}"
+        if name not in p.variables:
+            issues.append(f"{where}: '{name}' is not a declared variable")
+        if domain.discovery and domain.discovery not in p.discovery.fields:
+            issues.append(f"{where}.discovery: '{domain.discovery}' is not a discovery field")
+        if domain.asset:
+            asset = p.assets.get(domain.asset)
+            if asset is None or asset.kind != "json":
+                issues.append(f"{where}.asset: '{domain.asset}' is not a json asset")
+            issues += _check_template(f"{where}.json_path", domain.json_path, variables, variables)
     return issues
 
 
@@ -588,6 +623,8 @@ def _check_entity(name: str, entity: EntitySpec, p: ProjectSpec) -> list[str]:
             if missing:
                 table_ref = f"tables.{entity.table}.columns"
                 issues.append(f"{where}.{field}: columns {sorted(missing)} not in {table_ref}")
+    if entity.centroid and set(entity.centroid_axes) - set(p.coordinates.axes):
+        issues.append(f"{where}.centroid_axes: axes not in coordinates.axes")
     return issues
 
 
@@ -669,8 +706,44 @@ def _check_recipe(recipe: RecipeSpec, pack: Pack) -> list[str]:
     for name, param in recipe.params.items():
         if param.choices and not param.required and param.default not in param.choices:
             issues.append(f"{where}: params.{name}: default is not one of the choices")
+    key = pack.project.discovery.key
+    if key not in recipe.params:
+        issues.append(f"{where}: params: needs the dataset parameter '{key}'")
+    for i, example in enumerate(recipe.examples):
+        issues += _check_example(f"{where}: examples[{i}]", example, recipe)
     scope = set(recipe.params) | {"entity"}
     return issues + _check_steps(recipe.build, f"{where}: build", scope, recipe, pack)
+
+
+def _check_example(where: str, example: dict[str, Any], recipe: RecipeSpec) -> list[str]:
+    """Check an example parameter set against the recipe's parameters.
+
+    Parameters
+    ----------
+    where : str
+        Location for messages.
+    example : dict[str, Any]
+        Example parameters.
+    recipe : RecipeSpec
+        The recipe.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    issues = []
+    unknown = set(example) - set(recipe.params)
+    missing = {n for n, p in recipe.params.items() if p.required} - set(example)
+    if unknown:
+        issues.append(f"{where}: unknown parameter(s) {sorted(unknown)}")
+    if missing:
+        issues.append(f"{where}: missing required parameter(s) {sorted(missing)}")
+    for name, value in example.items():
+        param = recipe.params.get(name)
+        if param and param.choices and value not in param.choices:
+            issues.append(f"{where}: {name}: {value!r} is not one of the choices")
+    return issues
 
 
 def _check_steps(
@@ -861,6 +934,10 @@ def _check_entities(where: str, template: str, recipe: RecipeSpec, pack: Pack) -
     for name in sorted(entity_names(template)):
         if name not in pack.project.entities:
             issues.append(f"{where}: unknown entity '{name}'")
-        elif recipe.status == "ready" and _is_pending("entities", name, pack.project):
+            continue
+        if recipe.status == "ready" and _is_pending("entities", name, pack.project):
             issues.append(f"{where}: uses pending entities.{name}; set 'status: pending'")
+        missing = set(pack.project.entities[name].key) - set(recipe.params)
+        if missing:
+            issues.append(f"{where}: entity '{name}' needs parameter(s) {sorted(missing)}")
     return issues

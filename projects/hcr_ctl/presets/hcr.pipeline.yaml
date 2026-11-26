@@ -3,7 +3,7 @@ kind: image
 extends: base.image
 description: Matches the processing pipeline's fused_ng.json (colours, fixed 90-1200 window, CH_<wl>:<gene> names).
 settings:
-  color_by_wavelength:
+  colors:
     "405": "#ffffff"
     "488": "#00ff00"
     "514": "#ff0000"

@@ -25,6 +25,7 @@ uv run ngw project init my_project --name "My project"
 # 1. Fill in project.yaml and CONTEXT.md from real assets (list buckets, read zarr metadata, open tables)
 # 2. Add presets/, recipes/ and reviews/
 uv run ngw project validate projects/my_project      # repeat until clean
+uv run ngw recipe render my_project overview -p dataset=...   # open the link and check it
 uv run pytest projects/my_project                    # the same checks, as contract tests
 ```
 
@@ -40,11 +41,12 @@ Then open a PR and ask a project scientist to review it.
 | `id`, `name`, `description`, `owners` | Identity; `id` is a lowercase slug and the directory name |
 | `variables` | Names templates may use besides discovery fields (e.g. `round`, `wavelength`) |
 | `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
-| `discovery` | `adapter` (how datasets are enumerated), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use) |
+| `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`) |
+| `domains` | Variable → where its values come from, so recipes can say "all rounds" or "all channels": `{discovery: <field>}` (keys of a record field) or `{asset: <json asset>, json_path}` (keys of a JSON object) |
 | `assets` | Name → `{path, kind, format, voxel_size or grid, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other`. Use `grid: {asset, level}` when a store has no OME metadata and its spacing varies by dataset ("same grid as level N of that asset") |
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
 | `coordinates` | `units`, `axes`, and `voxel_size` or `voxel_size_from: ome_zarr` |
-| `entities` | Addressable objects: `key`, `table`, `label_asset` (label value = id), `centroid` columns; group entities add `members_of`, `member_key` |
+| `entities` | Addressable objects: `key`, `table`, `label_asset` (label value = id), `centroid` columns and their `centroid_axes` (default `[z, y, x]`); group entities add `members_of`, `member_key` |
 | `tables` | `{path or pending, format, columns, coordinates, description}`. `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets |
 | `transforms` | `{path or pending, kind, reference, description}`. Layer blocks may only use `affine` transforms; others are documented, not rendered |
 
@@ -62,18 +64,23 @@ Then open a PR and ask a project scientist to review it.
 
 ### `recipes/<id>.yaml`
 
-`{id, description, status, requires, params, build}`.
+`{id, description, status, requires, params, build, examples}`.
 
 - **`params`:** each is `{type, description, default, choices}`. A parameter without `default` is required. Types:
-  `str`, `int`, `float`, `bool`, `list[str]`, `list[int]`, `list[float]`.
+  `str`, `int`, `float`, `bool`, `list[str]`, `list[int]`, `list[float]`. Every recipe takes the discovery key
+  (e.g. `mouse`), plus the key columns of any entity it uses (e.g. `cell_id`).
 - **`build`:** a list of steps, each `{block: <name>, ...}`. Arguments may use `{param}`, `{loop_var}` and
-  `{entity.<name>...}`.
+  `{entity.<name>.centroid}` (the entity's centroid in µm for the current variables, e.g. per round).
+- **`examples`:** parameter sets that should render. Tier 2 renders each from the fixtures and compares it with a
+  golden snapshot. They also show agents how the recipe is meant to be called.
+- **Empty lists mean "all":** `for_each` over an empty list iterates the variable's `domain`;
+  `image_channels` with no `wavelengths` or `genes` shows every channel.
 
 | Block | Arguments (required in bold) |
 |---|---|
-| `image_channels` | **`asset`**, `round`, `wavelengths`, `genes`, `preset`, `visible`, `label`, `transform` |
+| `image_channels` | **`asset`**, `round`, `wavelengths`, `genes`, `preset`, `visible`, `label`, `transform`, `channel_var` (default `wavelength`), `channel_label` (default `gene`) |
 | `segmentation` | **`asset`**, `round`, `select`, `preset`, `visible`, `name`, `transform` |
-| `annotations_from_table` | **`table`**, **`name`**, `where`, `centroid`, `color`, `color_by`, `properties`, `preset` |
+| `annotations_from_table` | **`table`**, **`name`**, **`centroid`**, `filter` (column → value or list; an empty list keeps all), `unique_by`, `centroid_axes`, `color`, `color_by` (not rendered yet), `properties` (numeric columns), `preset` |
 | `view` | `center`, `zoom_um`, `layout`, `orientation`, `preset` |
 | `panel` | **`layers`** (steps), `title`, `view`, `link` |
 | `layout` | **`type`**, `max_cols` |
@@ -88,5 +95,29 @@ Then open a PR and ask a project scientist to review it.
 
 ### `fixtures/`
 
-Small copies of real metadata (manifests, `.zattrs`, `.zarray`, pipeline Neuroglancer JSON) so later contract
-tiers can test offline. Never put image or label data here. List each file's source in `fixtures/README.md`.
+- **`fixtures/data/`:** small copies of real metadata (catalog records, manifests, `.zattrs`, tables cut to a few
+  rows). They use the cache layout, `s3/<bucket>/<key>` and `https/<host>/<path>`. Never put image or label
+  data here. List each file's source in `fixtures/README.md`.
+- **`fixtures/golden/`:** snapshots written by `pytest --ngw-update-golden`. Review their diffs like code.
+
+```bash
+uv run ngw project fetch-fixture my_project s3://bucket/key.json https://host/record.json
+uv run ngw project fetch-fixture my_project s3://bucket/cells.csv --rows cell_id=1,2,3   # keep a few rows
+uv run ngw recipe render my_project overview -p dataset=... --offline   # what tier 2 will see
+```
+
+A file missing from the fixtures fails the render, and the message names the URL to fetch. The exception is
+auto-contrast: a channel without fixture chunks falls back to the preset's `fallback_range`, with a warning.
+
+## How rendering works
+
+- **Sources:** online renders read public S3 over HTTPS, cached under the shared cache (`NGW_CACHE_DIR`,
+  `BIRD_CACHE_ROOT` or `.cache/` beside `bird.code-workspace`). Offline renders read `fixtures/data/`.
+  - `s3://` objects are processed assets and don't change, so they're cached for good.
+  - Other URLs, such as catalog records, are fetched every time; the cached copy is used only when offline.
+  - `--refresh` re-fetches everything.
+- **Coordinates:** the state uses global `x, y, z` in µm, plus the stores' other axes. OME-Zarr stores are
+  loaded as plain `zarr://` sources, and Neuroglancer reads their scales. Bare arrays (no OME metadata, e.g.
+  masks) get a transform from their `grid` or `voxel_size`.
+- **Table coordinates:** voxel indices are converted to the centre of the voxel, `(i + 0.5) × size`.
+- **Output:** `ngw recipe render --json` prints the state, the warnings and the resolved parameters.

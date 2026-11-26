@@ -17,6 +17,10 @@ discovery:
   key: mouse
   fields: [rounds, derived_assets]
 
+domains:
+  round: {discovery: rounds}                                         # R1..Rn of the mouse
+  wavelength: {asset: processing_manifest, json_path: gene_dict}     # channels of the round
+
 assets:
   round_root: "s3://aind-open-data/{rounds[round]}"
   processing_manifest:

@@ -451,6 +451,22 @@ Run from phase 1, on the MCP surface first.
 | **5 · Meshes** | Per-cell on-demand meshes; batch meshing capsule | U7 |
 | **v1 retirement** | v1 repo frozen (final tag, README pointing to 2.0); port pointer expansion, annotation-schema knowledge and useful tests into the new repo | v1 archived after phase 4 |
 
+**Phase 0 results so far** (checked in the browser on mouse 800792):
+- **Multi-panel layouts with unlinked positions: go.**
+  - A `row` of layer-group viewers, each with `position: {link: unlinked}`, renders.
+  - `cell_passport` shows the same cell centred in each round.
+- **Coordinate encoding:** global `x, y, z` (µm) plus `c`, `t`. Use plain `zarr://` sources for OME-Zarr. Bare
+  arrays need `inputDimensions` scales; `outputDimensions`-only transforms are wrong.
+- **Transform format: no-go for layer transforms.**
+  - Round-to-round registration is a displacement field kept in capsule results.
+  - Cross-round views therefore use the warped masks and per-round centroids, with one panel per round.
+- **Annotation layers: go.**
+  - Local point layers from tables render at their µm positions.
+  - Review layers keep their `enum` properties and their bound drawing tool (box).
+  - States with only annotation layers declare just `x, y, z`. Neuroglancer drops global dimensions that no
+    layer uses, which would invalidate the position.
+- **Still open:** the live viewer on Code Ocean cloud workstations.
+
 **Packaging:**
 - **New repo** in the AllenNeuralDynamics org (MIT), started from `aind-library-template` like v1. The 2.0 design
   shares almost no code, dependencies (no Panel or OpenAI-only stack) or purpose framing ("chat") with v1, so a clean

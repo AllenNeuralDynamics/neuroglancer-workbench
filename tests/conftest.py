@@ -91,6 +91,8 @@ def minimal_files() -> dict[str, Any]:
             "description": "A view.",
             "requires": ["tables.cells", "entities.thing"],
             "params": {
+                "dataset": {"type": "str"},
+                "cell_id": {"type": "int", "default": 1},
                 "round": {"type": "str"},
                 "preset": {"type": "str", "default": "demo.image", "choices": ["demo.image"]},
                 "rounds": {"type": "list[str]", "default": []},
@@ -127,6 +129,7 @@ def minimal_files() -> dict[str, Any]:
                     "block": "annotations_from_table",
                     "table": "cells",
                     "name": "pts",
+                    "centroid": ["x", "y", "z"],
                     "preset": "base.annotation_points",
                 },
                 {"block": "layout", "type": "grid"},

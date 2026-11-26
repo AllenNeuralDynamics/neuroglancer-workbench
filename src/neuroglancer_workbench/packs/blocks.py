@@ -1,12 +1,14 @@
-"""Registry of recipe building blocks and the arguments each accepts.
+"""Registry of recipe building blocks and discovery adapters.
 
-Rendering is implemented per block in the recipe engine; this registry is what tier-1
-validation checks recipes against, so the two must stay in sync.
+Rendering is implemented per block in ``neuroglancer_workbench.engine``; this registry is
+what tier-1 validation checks recipes against, so the two must stay in sync (a test checks).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+ADAPTERS = frozenset({"ophys_mfish_catalog", "static"})
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ BLOCKS: dict[str, BlockSpec] = {
             "visible",
             "label",
             "transform",
+            "channel_var",
+            "channel_label",
         }),
         refs={"asset": "asset", "preset": "preset", "transform": "transform"},
         preset_kind="image",
@@ -68,8 +72,16 @@ BLOCKS: dict[str, BlockSpec] = {
         preset_kind="segmentation",
     ),
     "annotations_from_table": BlockSpec(
-        required=frozenset({"table", "name"}),
-        optional=frozenset({"where", "centroid", "color", "color_by", "properties", "preset"}),
+        required=frozenset({"table", "name", "centroid"}),
+        optional=frozenset({
+            "filter",
+            "unique_by",
+            "centroid_axes",
+            "color",
+            "color_by",
+            "properties",
+            "preset",
+        }),
         refs={"table": "table", "preset": "preset"},
         preset_kind="annotation",
     ),

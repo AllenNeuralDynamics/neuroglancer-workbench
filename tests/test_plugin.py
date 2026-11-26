@@ -61,3 +61,62 @@ def test_unexpected_errors_keep_traceback(
     result = pytester.runpytest("projects")
     result.assert_outcomes(failed=1)
     result.stdout.fnmatch_lines(["*RuntimeError: loader bug*"])
+
+
+def _rendering_pack() -> dict[str, Any]:
+    """Return a pack whose one recipe example renders without any data.
+
+    Returns
+    -------
+    dict[str, Any]
+        Relative path -> content.
+    """
+    return {
+        "project.yaml": {
+            "schema_version": "0.1",
+            "id": "demo",
+            "name": "Demo",
+            "description": "A demo project.",
+            "discovery": {
+                "adapter": "static",
+                "key": "dataset",
+                "options": {"records": {"d1": {}}},
+            },
+            "coordinates": {
+                "units": "um",
+                "axes": ["z", "y", "x"],
+                "voxel_size": {"x": 1, "y": 1, "z": 1},
+            },
+        },
+        "recipes/home.yaml": {
+            "id": "home",
+            "description": "Home view.",
+            "params": {"dataset": {"type": "str"}},
+            "build": [{"block": "view", "center": [1, 2, 3]}],
+            "examples": [{"dataset": "d1"}],
+        },
+    }
+
+
+def test_render_items_compare_with_goldens(pytester: pytest.Pytester) -> None:
+    """Recipe examples need a golden snapshot, can refresh it, and report differences."""
+    root = write_files(pytester.path / "projects" / "demo", _rendering_pack())
+    result = pytester.runpytest("projects", "-m", "tier2")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*no golden snapshot home-0.json*"])
+
+    result = pytester.runpytest("projects", "--ngw-update-golden")
+    result.assert_outcomes(passed=2)
+    golden = root / "fixtures" / "golden" / "home-0.json"
+    assert '"position"' in golden.read_text(encoding="utf-8")
+    pytester.runpytest("projects").assert_outcomes(passed=2)
+
+    golden.write_text(
+        golden.read_text(encoding="utf-8").replace('"position"', '"pos"'), encoding="utf-8"
+    )
+    result = pytester.runpytest("projects", "-v")
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines([
+        "*render?home#0? FAILED*",
+        "*home-0.json differs from the render*",
+    ])

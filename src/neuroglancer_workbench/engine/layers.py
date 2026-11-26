@@ -1,0 +1,600 @@
+"""Block renderers: each turns one recipe step into Neuroglancer layers, panels or settings."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import zarr
+from .context import EngineError, RenderContext
+from .sources import SourceError
+
+UM = [1e-6, "m"]
+ANNOTATION_DIMS = {"x": UM, "y": UM, "z": UM}
+IMAGE_SHADER = (
+    '#uicontrol vec3 color color(default="{color}")\n'
+    "#uicontrol invlerp normalized\n"
+    "void main() {{\n  emitRGB(color * normalized());\n}}"
+)
+POINT_SHADER = "void main() {{\n  setColor(defaultColor());\n  setPointMarkerSize({size:g});\n}}"
+TOOLS = {
+    "point": "annotatePoint",
+    "box": "annotateBoundingBox",
+    "ellipsoid": "annotateSphere",
+    "line": "annotateLine",
+}
+PROPERTY_TYPES = {"int": "int32", "float": "float32"}
+
+
+@dataclass
+class Panel:
+    """One layer-group viewer of a multi-panel layout.
+
+    Attributes
+    ----------
+    title : str or None
+        Label (also used to name the panel's layers).
+    layers : list[str]
+        Names of the layers shown in the panel.
+    view : dict[str, Any]
+        Camera settings: ``center`` ([x, y, z] µm), ``zoom_um``, ``layout``.
+    link : dict[str, str]
+        ``zoom`` / ``position`` / ``orientation`` -> ``linked`` or ``unlinked``.
+    """
+
+    title: str | None = None
+    layers: list[str] = field(default_factory=list)
+    view: dict[str, Any] = field(default_factory=dict)
+    link: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Builder:
+    """Accumulates the output of the blocks.
+
+    Attributes
+    ----------
+    layers : list[dict]
+        Neuroglancer layer JSON, in order.
+    panels : list[Panel]
+        Panels, if the recipe builds a multi-panel layout.
+    view : dict[str, Any]
+        Camera and chrome settings for a single-panel view.
+    layout : dict[str, Any] or None
+        Panel arrangement (``type``, ``max_cols``).
+    """
+
+    layers: list[dict[str, Any]] = field(default_factory=list)
+    panels: list[Panel] = field(default_factory=list)
+    view: dict[str, Any] = field(default_factory=dict)
+    layout: dict[str, Any] | None = None
+
+    def add(self, layer: dict[str, Any], panel: Panel | None) -> None:
+        """Add a layer, keeping names unique, and attach it to a panel.
+
+        Parameters
+        ----------
+        layer : dict[str, Any]
+            Layer JSON with a ``name``.
+        panel : Panel or None
+            Panel to show it in.
+        """
+        names = {existing["name"] for existing in self.layers}
+        base, n = layer["name"], 2
+        while layer["name"] in names:
+            layer["name"] = f"{base} ({n})"
+            n += 1
+        self.layers.append(layer)
+        if panel is not None:
+            panel.layers.append(layer["name"])
+
+
+Renderer = Callable[[dict[str, Any], RenderContext, Builder, "Panel | None"], None]
+
+
+def run_steps(
+    steps: list[dict[str, Any]], ctx: RenderContext, builder: Builder, panel: Panel | None = None
+) -> None:
+    """Render build steps in order.
+
+    Parameters
+    ----------
+    steps : list[dict]
+        Steps, each ``{block: <name>, ...}``.
+    ctx : RenderContext
+        Current context.
+    builder : Builder
+        Output accumulator.
+    panel : Panel or None
+        Panel the steps belong to.
+    """
+    for step in steps:
+        args = {k: v for k, v in step.items() if k != "block"}
+        RENDERERS[step["block"]](args, ctx, builder, panel)
+
+
+def bare_array_transform(axes: list[str], voxel: dict[str, float]) -> dict[str, Any]:
+    """Give a zarr array without OME metadata its axis names and physical voxel size.
+
+    Neuroglancer names such an array's dimensions ``d0…dN`` with no units. Declaring them as
+    ``inputDimensions`` with physical scales (checked in the browser on the HCR masks) maps
+    voxels to space correctly; an ``outputDimensions``-only transform does not.
+
+    Parameters
+    ----------
+    axes : list[str]
+        Array axis order.
+    voxel : dict[str, float]
+        Space axis -> voxel size in µm.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``{"inputDimensions": ..., "outputDimensions": ...}``.
+    """
+    scales = [axis_unit(a, voxel) for a in axes]
+    return {
+        "inputDimensions": {f"d{i}": s for i, s in enumerate(scales)},
+        "outputDimensions": dict(zip(axes, scales)),
+    }
+
+
+def axis_unit(axis: str, voxel: dict[str, float]) -> list[Any]:
+    """Neuroglancer ``[scale, unit]`` for one axis.
+
+    Parameters
+    ----------
+    axis : str
+        Axis name.
+    voxel : dict[str, float]
+        Space axis -> voxel size in µm.
+
+    Returns
+    -------
+    list
+        Metres for space axes, seconds (ms steps) for ``t``, unitless otherwise.
+    """
+    if axis in voxel:
+        return [voxel[axis] * 1e-6, "m"]
+    if axis == "t":
+        return [0.001, "s"]
+    return [1, ""]
+
+
+def layer_source(ctx: RenderContext, asset: str) -> str | dict[str, Any]:
+    """Neuroglancer source for an image or segmentation asset.
+
+    OME-Zarr stores are given as plain URLs (Neuroglancer reads their scales). Bare arrays
+    get an explicit transform with the asset's voxel size. An asset not declared
+    ``ome_zarr`` is probed for OME metadata, since layouts can differ between datasets.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context.
+    asset : str
+        Asset name.
+
+    Returns
+    -------
+    str or dict
+        The layer's ``source``.
+    """
+    url = ctx.asset_url(asset)
+    if ctx.project.assets[asset].format == "ome_zarr" or _has_ome(ctx, url):
+        return f"zarr://{url}"
+    transform = bare_array_transform(ctx.project.coordinates.axes, ctx.asset_voxel_size(asset))
+    return {"url": f"zarr://{url}", "transform": transform}
+
+
+def _has_ome(ctx: RenderContext, url: str) -> bool:
+    """Whether a zarr store carries OME multiscales metadata.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context.
+    url : str
+        Store URL.
+
+    Returns
+    -------
+    bool
+        True if ``.zattrs`` has ``multiscales``.
+    """
+    try:
+        return "multiscales" in ctx.json(f"{url}/.zattrs")
+    except SourceError:
+        return False
+
+
+def _round_ctx(args: dict[str, Any], ctx: RenderContext) -> RenderContext:
+    """Apply a block's optional ``round`` argument.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+    ctx : RenderContext
+        Current context.
+
+    Returns
+    -------
+    RenderContext
+        Context with ``round`` set if the block gives one.
+    """
+    return ctx.with_vars(round=ctx.render(args["round"])) if "round" in args else ctx
+
+
+def _no_layer_transforms(args: dict[str, Any]) -> None:
+    """Reject layer transforms until they are implemented.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+
+    Raises
+    ------
+    EngineError
+        If the block asks for a transform.
+    """
+    if args.get("transform"):
+        raise EngineError("layer transforms are not implemented yet")
+
+
+def _contrast(ctx: RenderContext, url: str, spec: dict[str, Any]) -> list[float]:
+    """Pick an intensity window for an image channel.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context.
+    url : str
+        OME-Zarr store URL.
+    spec : dict
+        ``{method: fixed, range}`` or ``{method: percentile, low, high, from_level,
+        fallback_range}``.
+
+    Returns
+    -------
+    list[float]
+        ``[min, max]``.
+
+    Raises
+    ------
+    EngineError
+        If a percentile can't be computed and there is no fallback.
+    """
+    if spec.get("method", "fixed") == "fixed":
+        return list(spec["range"])
+    try:
+        level = spec.get("from_level", "coarsest")
+        if level == "coarsest":
+            level = zarr.coarsest_level(ctx.source, url)
+        sample = ctx.memo(
+            ("sample", url, level), lambda: zarr.central_chunk(ctx.source, url, level)
+        )
+        return zarr.percentile_range(sample, spec.get("low", 1), spec.get("high", 99.5))
+    except SourceError as err:
+        fallback = spec.get("fallback_range")
+        if fallback is None:
+            raise EngineError(f"auto-contrast failed for {url}: {err}") from err
+        ctx.warn(f"auto-contrast unavailable ({err}); using fallback range {fallback}")
+        return list(fallback)
+
+
+def image_channels(
+    args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None
+) -> None:
+    """Add one image layer per channel of an asset, labelled and coloured by preset.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+    """
+    _no_layer_transforms(args)
+    c = _round_ctx(args, ctx)
+    channel_var = args.get("channel_var", "wavelength")
+    label_name = args.get("channel_label", "gene")
+    settings = c.pack.resolve_preset(c.render(args.get("preset", "base.image")))
+    channels = c.render(args.get("wavelengths")) or c.domain(channel_var)
+    wanted = c.render(args.get("genes")) or []
+    for channel in channels:
+        w = c.with_vars(**{channel_var: str(channel)})
+        label = w.label(label_name) if label_name in c.project.labels else None
+        if wanted and label not in wanted:
+            continue
+        url = w.asset_url(args["asset"])
+        named = w.with_vars(**{label_name: label if label is not None else "?"})
+        visible = args.get("visible", str(channel) not in settings.get("hidden_channels", []))
+        color = settings.get("colors", {}).get(str(channel), settings.get("color", "#ffffff"))
+        layer = {
+            "type": "image",
+            "name": str(
+                named.render(args.get("label") or settings.get("label", f"{{{channel_var}}}"))
+            ),
+            "source": layer_source(w, args["asset"]),
+            "shader": IMAGE_SHADER.format(color=color),
+            "shaderControls": {
+                "normalized": {"range": _contrast(w, url, settings.get("contrast", {}))}
+            },
+            "opacity": settings.get("opacity", 1.0),
+            "blend": settings.get("blend", "additive"),
+            "visible": bool(c.render(visible)),
+        }
+        b.add(layer, panel)
+
+
+def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
+    """Add a segmentation layer, optionally showing only selected segments.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+    """
+    _no_layer_transforms(args)
+    c = _round_ctx(args, ctx)
+    settings = c.pack.resolve_preset(c.render(args.get("preset", "base.segmentation")))
+    selected = c.render(args.get("select"))
+    if selected is None:
+        selected = []
+    segments = [str(s) for s in (selected if isinstance(selected, list) else [selected])]
+    layer = {
+        "type": "segmentation",
+        "name": str(c.render(args.get("name") or settings.get("name") or args["asset"])),
+        "source": layer_source(c, args["asset"]),
+        "segments": segments,
+        "selectedAlpha": settings.get("selected_alpha", 0.35),
+        "notSelectedAlpha": settings.get("not_selected_alpha", 0.0),
+        "hideSegmentZero": True,
+        "visible": bool(c.render(args.get("visible", settings.get("visible", True)))),
+    }
+    b.add(layer, panel)
+
+
+def _apply_view(spec: dict[str, Any], ctx: RenderContext, target: dict[str, Any]) -> None:
+    """Merge a view preset and explicit view settings into ``target``.
+
+    Parameters
+    ----------
+    spec : dict
+        ``center``, ``zoom_um``, ``layout``, ``orientation``, ``preset``.
+    ctx : RenderContext
+        Current context.
+    target : dict
+        Panel or builder view to update.
+    """
+    settings = ctx.pack.resolve_preset(ctx.render(spec.get("preset", "base.view")))
+    target.update({k: v for k, v in settings.items() if k not in ("center",)})
+    if "orientation" in spec:
+        target["layout"] = ctx.render(spec["orientation"])
+    for key in ("center", "zoom_um", "layout"):
+        if key in spec:
+            target[key] = ctx.render(spec[key])
+
+
+def view(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
+    """Set the camera (centre, field of view, layout) of the view or current panel.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+    """
+    _apply_view(args, ctx, panel.view if panel is not None else b.view)
+
+
+def panel(args: dict[str, Any], ctx: RenderContext, b: Builder, current: Panel | None) -> None:
+    """Add one panel (layer-group viewer) with its own layers and camera.
+
+    Parameters
+    ----------
+    args : dict
+        Block arguments.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    current : Panel or None
+        Enclosing panel (panels can't nest).
+
+    Raises
+    ------
+    EngineError
+        If panels are nested.
+    """
+    if current is not None:
+        raise EngineError("panels can't be nested")
+    p = Panel(title=ctx.render(args.get("title")), link=ctx.render(args.get("link") or {}))
+    run_steps(args["layers"], ctx, b, p)
+    if "view" in args:
+        _apply_view(args["view"], ctx, p.view)
+    b.panels.append(p)
+
+
+def layout(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:  # noqa: ARG001
+    """Choose how panels are arranged.
+
+    Parameters
+    ----------
+    args : dict
+        ``type`` (``row``, ``column`` or ``grid``) and ``max_cols``.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Unused.
+    """
+    b.layout = {"type": ctx.render(args["type"]), "max_cols": ctx.render(args.get("max_cols", 3))}
+
+
+def for_each(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
+    """Repeat steps for each value; an empty list means every value in the variable's domain.
+
+    Parameters
+    ----------
+    args : dict
+        ``var``, ``in`` and ``do``.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+    """
+    values = ctx.render(args["in"]) or ctx.domain(args["var"])
+    for value in values:
+        run_steps(args["do"], ctx.with_vars(**{args["var"]: value}), b, panel)
+
+
+def review_layer(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
+    """Add an empty annotation layer whose properties come from a review schema.
+
+    Parameters
+    ----------
+    args : dict
+        ``schema`` and optional ``name``.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+    """
+    schema = ctx.pack.reviews[ctx.render(args["schema"])]
+    properties = []
+    for name, spec in schema.fields.items():
+        if spec.type == "enum":
+            values = list(range(len(spec.values)))
+            properties.append({
+                "id": name,
+                "type": "uint8",
+                "enum_values": values,
+                "enum_labels": spec.values,
+            })
+        elif spec.type == "bool":
+            properties.append({
+                "id": name,
+                "type": "uint8",
+                "enum_values": [0, 1],
+                "enum_labels": ["no", "yes"],
+            })
+        elif spec.type in PROPERTY_TYPES:
+            properties.append({"id": name, "type": PROPERTY_TYPES[spec.type]})
+        else:
+            ctx.warn(f"review field '{name}' is text: record it in each annotation's description")
+    layer = {
+        "type": "annotation",
+        "name": str(ctx.render(args.get("name") or f"{schema.id} review")),
+        "source": {
+            "url": "local://annotations",
+            "transform": {"outputDimensions": ANNOTATION_DIMS},
+        },
+        "tool": TOOLS[schema.geometry[0]],
+        "tab": "annotations",
+        "annotationProperties": properties,
+        "annotations": [],
+    }
+    b.add(layer, panel)
+
+
+def annotations_from_table(
+    args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None
+) -> None:
+    """Add a point annotation layer from table rows.
+
+    Parameters
+    ----------
+    args : dict
+        ``table``, ``name``, ``centroid`` and optional ``filter``, ``unique_by``,
+        ``properties``, ``color``, ``color_by``, ``preset``.
+    ctx : RenderContext
+        Current context.
+    b : Builder
+        Output.
+    panel : Panel or None
+        Target panel.
+
+    Raises
+    ------
+    EngineError
+        If a property column is not numeric.
+    """
+    settings = ctx.pack.resolve_preset(ctx.render(args.get("preset", "base.annotation_points")))
+    table = args["table"]
+    rows = ctx.table_rows(table, ctx.render(args.get("filter") or {}))
+    unique = ctx.render(args.get("unique_by") or [])
+    if unique:
+        seen, kept = set(), []
+        for row in rows:
+            key = tuple(row[c] for c in unique)
+            if key not in seen:
+                seen.add(key)
+                kept.append(row)
+        rows = kept
+    columns = ctx.render(args["centroid"])
+    axes = ctx.render(args.get("centroid_axes", ["z", "y", "x"]))
+    props = ctx.render(args.get("properties") or [])
+    if args.get("color_by"):
+        ctx.warn("color_by is not implemented yet; using a single colour")
+    annotations = []
+    for i, row in enumerate(rows):
+        point = ctx.table_point_um(table, row, columns, axes)
+        try:
+            values = [float(row[p]) for p in props]
+        except ValueError as err:
+            raise EngineError(f"table '{table}': property columns must be numeric ({err})") from err
+        annotations.append({
+            "type": "point",
+            "id": "-".join(row[c] for c in unique) if unique else str(i),
+            "point": [point["x"], point["y"], point["z"]],
+            "props": values,
+        })
+    layer = {
+        "type": "annotation",
+        "name": str(ctx.render(args["name"])),
+        "source": {
+            "url": "local://annotations",
+            "transform": {"outputDimensions": ANNOTATION_DIMS},
+        },
+        "annotationColor": ctx.render(args.get("color") or settings.get("color", "#ffd400")),
+        "shader": POINT_SHADER.format(size=float(settings.get("point_size", 6))),
+        "annotationProperties": [{"id": p, "type": "float32"} for p in props],
+        "annotations": annotations,
+    }
+    b.add(layer, panel)
+
+
+RENDERERS: dict[str, Renderer] = {
+    "image_channels": image_channels,
+    "segmentation": segmentation,
+    "annotations_from_table": annotations_from_table,
+    "view": view,
+    "panel": panel,
+    "layout": layout,
+    "for_each": for_each,
+    "review_layer": review_layer,
+}

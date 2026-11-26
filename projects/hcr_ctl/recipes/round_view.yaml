@@ -18,3 +18,6 @@ build:
     visible: false
   - block: view
     preset: base.view
+examples:
+  - {mouse: "800792", round: R2}
+  - {mouse: "800792", round: R2, genes: [Hpse, Tac], preset: hcr.pipeline}
