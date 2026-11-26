@@ -86,6 +86,14 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
     (lambda f: f[R]["build"].append({"block": "layout"}), "missing argument(s) ['type']"),
     (lambda f: _set(f, f"{R}|build.4.extra", 1), "unknown argument(s) ['extra']"),
     (
+        lambda f: _set(f, f"{R}|build.1.do.0.layers.0.select_table", "cells"),
+        "'select_table' needs ['select_column']",
+    ),
+    (
+        lambda f: _set(f, f"{P}|tables.cells.computed", {"two words": "1"}),
+        "computed column names must be identifiers",
+    ),
+    (
         lambda f: f[R]["build"].append({"block": "for_each", "var": "r", "in": "x", "do": "x"}),
         "expected a list of steps",
     ),
@@ -178,6 +186,15 @@ def test_minimal_pack_loads(
         pack.resolve_preset("nope")
 
 
+def test_computed_columns_count_as_columns(
+    pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """An entity may key on a computed column."""
+    _set(pack_files, f"{P}|tables.cells.computed", {"cx": "x * 2"})
+    _set(pack_files, f"{P}|entities.cell.centroid", ["cx", "y", "z"])
+    assert load_pack(write_pack(pack_files)).project.tables["cells"].computed
+
+
 @pytest.mark.parametrize(("mutate", "expected"), CASES, ids=[c[1] for c in CASES])
 def test_issue_reported(
     pack_files: dict[str, Any],
@@ -222,7 +239,14 @@ def test_hcr_ctl_pack() -> None:
     """The shipped HCR pack loads; recipes waiting on unpublished inputs are pending."""
     pack = load_pack(REPO_PROJECTS / "hcr_ctl")
     ready = {r.id for r in pack.recipes.values() if r.status == "ready"}
-    assert ready == {"round_view", "review_round", "cell", "cell_passport", "cell_annotations"}
+    assert ready == {
+        "round_view",
+        "review_round",
+        "cell",
+        "cell_passport",
+        "cell_annotations",
+        "roi_classes",
+    }
     assert pack.project.assets["mask_l2"].grid.level == 2
     assert pack.resolve_preset("hcr.default")["colors"]["488"] == "#2E8B57"
     assert pack.resolve_preset("hcr.pipeline")["contrast"]["range"] == [90, 1200]

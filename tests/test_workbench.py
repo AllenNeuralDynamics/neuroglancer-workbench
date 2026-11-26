@@ -187,7 +187,9 @@ def test_projects(wb: Workbench, tmp_path: Path) -> None:
     info = wb.describe_project("hcr_ctl")
     assert info["dataset_key"] == "mouse"
     assert info["tables"]["cell_centroids"]["available"] is True
-    assert info["tables"]["roi_quality"]["available"] is False
+    assert info["tables"]["roi_quality"]["available"] is True
+    assert "class" in info["tables"]["roi_quality"]["columns"]
+    assert info["tables"]["roi_features"]["available"] is True
     passport = next(r for r in info["recipes"] if r["id"] == "cell_passport")
     assert passport["params"]["cell_id"]["required"] is True
     assert passport["params"]["rounds"]["default"] == []

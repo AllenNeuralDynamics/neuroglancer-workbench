@@ -91,9 +91,16 @@ tables:
     path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_roi_quality_proba.parquet"
     format: parquet
     columns: [hcr_id, p_bad, p_bad_ok, p_good, p_merged]
+    computed:
+      # Most likely class; ties go to the first column, as pandas' idxmax would.
+      class: >-
+        CASE greatest(p_bad, p_bad_ok, p_good, p_merged)
+        WHEN p_bad THEN 'bad' WHEN p_bad_ok THEN 'bad_ok' WHEN p_good THEN 'good'
+        ELSE 'merged' END
     description: >
-      3D ROI classifier probabilities per R1 cell (hcr_id = cell_id). Code Ocean data asset,
-      not public S3.
+      3D ROI classifier probabilities per R1 cell (hcr_id = cell_id). `class` is the most likely
+      of bad, bad_ok (okay), good and merged. Code Ocean data asset, not public S3: read from a
+      local copy (cache data-assets/ folder or /data).
   roi_features:
     path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_features_all.parquet"
     format: parquet

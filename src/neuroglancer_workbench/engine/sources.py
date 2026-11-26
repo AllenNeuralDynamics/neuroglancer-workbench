@@ -17,6 +17,10 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 
 _Opener = Callable[[str], Any]
+# Files inside Code Ocean data assets: co-asset://<asset name>/<path in the asset>.
+CO_ASSET = "co-asset"
+# Where Code Ocean mounts attached data assets inside a capsule.
+CAPSULE_DATA = Path("/data")
 
 
 class SourceError(Exception):
@@ -42,12 +46,12 @@ def local_path(url: str) -> PurePosixPath:
     Parameters
     ----------
     url : str
-        ``s3://bucket/key`` or ``http(s)://host/path``.
+        ``s3://bucket/key``, ``http(s)://host/path`` or ``co-asset://<asset name>/<file>``.
 
     Returns
     -------
     PurePosixPath
-        ``s3/bucket/key`` or ``https/host/path``.
+        ``s3/bucket/key``, ``https/host/path`` or ``co-asset/<asset name>/<file>``.
 
     Raises
     ------
@@ -55,7 +59,7 @@ def local_path(url: str) -> PurePosixPath:
         For schemes that have no local layout.
     """
     parsed = urlparse(url)
-    if parsed.scheme not in ("s3", "http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("s3", "http", "https", CO_ASSET) or not parsed.netloc:
         raise SourceError(f"no local layout for {url!r}")
     return PurePosixPath(parsed.scheme, parsed.netloc, parsed.path.lstrip("/"))
 
@@ -122,6 +126,65 @@ class DirSource:
             raise SourceError(f"not in fixtures: {url} (add it with `ngw project fetch-fixture`)")
         return path.read_bytes()
 
+    def file(self, url: str) -> Path:
+        """Return the fixture file for a URL (tables are read in place).
+
+        Parameters
+        ----------
+        url : str
+            URL to look up.
+
+        Returns
+        -------
+        Path
+            The file; raises ``SourceError`` if it is not in the directory.
+        """
+        self.read_bytes(url)
+        return self.root / local_path(url)
+
+
+def find_asset_file(url: str, roots: list[Path]) -> Path:
+    """Find a ``co-asset://<asset name>/<path>`` file in local copies of data assets.
+
+    Looks for ``<root>/<asset name>/<path>`` in each root, then for a single
+    ``<root>/<any folder>/<path>`` (caches named by asset id rather than name).
+
+    Parameters
+    ----------
+    url : str
+        ``co-asset://`` URL.
+    roots : list[Path]
+        Folders holding data assets, e.g. the cache's ``data-assets`` and ``/data``.
+
+    Returns
+    -------
+    Path
+        The file.
+
+    Raises
+    ------
+    SourceError
+        If no copy, or more than one candidate, is found.
+    """
+    parsed = urlparse(url)
+    name, inner = parsed.netloc, parsed.path.lstrip("/")
+    for root in roots:
+        if (root / name / inner).is_file():
+            return root / name / inner
+    found = sorted({p for root in roots if root.is_dir() for p in root.glob(f"*/{inner}")})
+    if len(found) == 1:
+        return found[0]
+    where = ", ".join(str(r) for r in roots)
+    if found:
+        raise SourceError(
+            f"{url}: several local copies ({', '.join(map(str, found))}); "
+            f"copy the right one to <root>/{name}/{inner}"
+        )
+    raise SourceError(
+        f"{url}: Code Ocean data asset '{name}' is not available locally; download "
+        f"{inner} from it into <root>/{name}/ (roots: {where})"
+    )
+
 
 class HttpSource:
     """Read URLs over HTTP(S), mapping ``s3://`` to anonymous S3 HTTPS, with a local cache.
@@ -138,15 +201,25 @@ class HttpSource:
         Function returning a context-managed response for a URL (for tests).
     refresh : bool
         Fetch everything again, ignoring cached copies.
+    asset_roots : list[Path] or None
+        Folders holding Code Ocean data assets for ``co-asset://`` URLs; defaults to the
+        cache's ``data-assets`` folder and the capsule mount ``/data``.
     """
 
     def __init__(
-        self, cache_dir: Path | None = None, opener: _Opener | None = None, refresh: bool = False
+        self,
+        cache_dir: Path | None = None,
+        opener: _Opener | None = None,
+        refresh: bool = False,
+        asset_roots: list[Path] | None = None,
     ) -> None:
         """Set up the cache and the URL opener."""
         self.cache_dir = cache_dir
         self.refresh = refresh
         self._open = opener or (lambda u: urllib.request.urlopen(u, timeout=120))  # noqa: S310
+        if asset_roots is None:
+            asset_roots = [*([cache_dir / "data-assets"] if cache_dir else []), CAPSULE_DATA]
+        self.asset_roots = list(asset_roots)
 
     @staticmethod
     def http_url(url: str) -> str:
@@ -198,6 +271,8 @@ class HttpSource:
                 return Path(url).read_bytes()
             except OSError as err:
                 raise SourceError(f"can't read {url}: {err}") from err
+        if scheme == CO_ASSET:
+            return self.file(url).read_bytes()
         http = self.http_url(url)
         target = self.cache_dir / local_path(url) if self.cache_dir else None
         cached = target is not None and target.is_file()
@@ -213,6 +288,32 @@ class HttpSource:
         if target:
             _write_atomic(target, data)
         return data
+
+    def file(self, url: str) -> Path:
+        """Return a local file holding the content at ``url`` (for readers that need a path).
+
+        ``co-asset://`` files come from local copies of the data asset. Other URLs are
+        fetched into the cache (or a temporary file when there is no cache).
+
+        Parameters
+        ----------
+        url : str
+            URL.
+
+        Returns
+        -------
+        Path
+            Local file; raises ``SourceError`` if the content can't be found or fetched.
+        """
+        if urlparse(url).scheme == CO_ASSET:
+            if self.cache_dir and (self.cache_dir / local_path(url)).is_file():
+                return self.cache_dir / local_path(url)
+            return find_asset_file(url, self.asset_roots)
+        data = self.read_bytes(url)
+        target = self.cache_dir / local_path(url) if self.cache_dir else None
+        if target is not None and target.is_file():
+            return target
+        return _temp_file(url, data)
 
 
 def _write_atomic(target: Path, data: bytes) -> None:
@@ -238,6 +339,47 @@ def _write_atomic(target: Path, data: bytes) -> None:
         if tmp:
             with contextlib.suppress(OSError):
                 Path(tmp).unlink()
+
+
+def _temp_file(url: str, data: bytes) -> Path:
+    """Write content to a temporary file named after the URL's file (kept for the process).
+
+    Parameters
+    ----------
+    url : str
+        URL (its suffix is kept, so readers can tell the format).
+    data : bytes
+        Content.
+
+    Returns
+    -------
+    Path
+        The file.
+    """
+    suffix = PurePosixPath(urlparse(url).path).suffix
+    fd, name = tempfile.mkstemp(prefix="ngw-", suffix=suffix)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
+    return Path(name)
+
+
+def local_file(source: DataSource, url: str) -> Path:
+    """Return a local file holding the content at ``url``, for readers that need a path.
+
+    Parameters
+    ----------
+    source : DataSource
+        Where to read from; sources without a ``file`` method get a temporary copy.
+    url : str
+        URL.
+
+    Returns
+    -------
+    Path
+        Local file.
+    """
+    file = getattr(source, "file", None)
+    return file(url) if file else _temp_file(url, source.read_bytes(url))
 
 
 def read_json(source: DataSource, url: str) -> Any:  # noqa: ANN401

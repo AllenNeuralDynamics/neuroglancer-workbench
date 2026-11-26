@@ -1,0 +1,11 @@
+id: hcr.roi_class
+kind: segmentation
+extends: hcr.mask
+description: ROI-classifier class layers - every cell of one class, filled in the class colour.
+settings:
+  selected_alpha: 0.45
+  colors:
+    good: "#33A02C"
+    bad_ok: "#FFD400"
+    bad: "#E31A1C"
+    merged: "#B15FFF"

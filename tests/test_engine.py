@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import numcodecs
 import numpy as np
 import pytest
@@ -20,6 +22,8 @@ from neuroglancer_workbench.engine.sources import (
     HttpSource,
     SourceError,
     default_cache_dir,
+    find_asset_file,
+    local_file,
     local_path,
     read_json,
 )
@@ -34,6 +38,31 @@ CELLS = {
     "r1": "cell_id,z,y,x,n,tag\n1,2,4,6,3,a\n1,2,4,6,5,a\n2,0,0,0,1,b\n",
     "r2": "cell_id,z,y,x,n,tag\n1,4,8,12,2,a\n",
 }
+
+
+def _parquet(sql: str) -> bytes:
+    """Write a query's result as Parquet bytes.
+
+    Parameters
+    ----------
+    sql : str
+        DuckDB query.
+
+    Returns
+    -------
+    bytes
+        Parquet file content.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "t.parquet"
+        with duckdb.connect() as con:
+            con.execute(f"COPY ({sql}) TO '{path.as_posix()}' (FORMAT parquet)")
+        return path.read_bytes()
+
+
+FEATS = _parquet(
+    "SELECT * FROM (VALUES (1, 0.5, 'a'), (2, 2.5, NULL), (3, 3.0, 'b')) t(cell_id, score, tag)"
+)
 
 
 class MemorySource:
@@ -151,6 +180,7 @@ def data_files() -> dict[str, bytes]:
         for w in genes:
             files[f"{root}/ch_{w}.zarr/.zattrs"] = json.dumps(ome()).encode()
     files["s3://b/r1/probe.zarr/.zattrs"] = json.dumps(ome()).encode()
+    files["s3://b/r1/f.parquet"] = FEATS
     values = np.arange(64, dtype="<u2").reshape(1, 1, 4, 4, 4)
     files.update(chunk_files("s3://b/r1/ch_488.zarr/1", values, {"id": "zlib", "level": 1}, None))
     return files
@@ -228,7 +258,22 @@ def eng_pack_files() -> dict[str, Any]:
                     "coordinates": {"units": "voxel", "grid": {"asset": "fused", "level": 0}},
                 },
                 "cells_um": {"path": "{root}/cells.csv", "format": "csv"},
-                "feats": {"path": "{root}/f.parquet", "format": "parquet"},
+                "cells_sql": {
+                    "path": "{root}/cells.csv",
+                    "format": "csv",
+                    "computed": {"many": "CASE WHEN n >= 3 THEN 'yes' ELSE 'no' END"},
+                },
+                "feats": {
+                    "path": "{root}/f.parquet",
+                    "format": "parquet",
+                    "computed": {"big": "CASE WHEN score > 1 THEN 'yes' ELSE 'no' END"},
+                },
+                "broken": {
+                    "path": "{root}/f.parquet",
+                    "format": "parquet",
+                    "computed": {"oops": "nope + 1"},
+                },
+                "gone": {"path": "{root}/gone.parquet", "format": "parquet"},
                 "later": {"pending": True, "format": "csv"},
             },
         },
@@ -610,8 +655,50 @@ def test_context_tables(ctx: RenderContext) -> None:
         ctx.table_point_um("cells", row, ["q", "y", "x"], ["z", "y", "x"])
     with pytest.raises(EngineError, match="'later' is pending"):
         ctx.table_rows("later", {})
-    with pytest.raises(EngineError, match="parquet tables are not supported"):
-        ctx.table_rows("feats", {})
+
+
+def test_duckdb_tables(ctx: RenderContext) -> None:
+    """Parquet tables and computed columns are queried with DuckDB; values come back as text."""
+    rows = ctx.table_rows("feats", {"big": "yes"})
+    assert rows == [
+        {"cell_id": "2", "score": "2.5", "tag": "", "big": "yes"},
+        {"cell_id": "3", "score": "3.0", "tag": "b", "big": "yes"},
+    ]
+    assert ctx.table_values("feats", "cell_id", {"big": ["no"], "tag": []}) == ["1"]
+    assert ctx.table_values("cells_sql", "cell_id", {"many": "yes"}) == ["1"]
+    assert ctx.table_values("cells", "cell_id", {"tag": "a"}) == ["1"]
+    assert ctx.table_values("cells", "cell_id", {"tag": "zz"}) == []
+    with pytest.raises(EngineError, match="has no column 'q'"):
+        ctx.table_values("cells", "q", {})
+    with pytest.raises(EngineError, match="table 'broken': .*nope"):
+        ctx.table_rows("broken", {})
+    with pytest.raises(EngineError, match="table 'gone': .*gone.parquet"):
+        ctx.table_rows("gone", {})
+
+
+def test_segments_from_tables(ctx: RenderContext) -> None:
+    """A mask layer can select the ids a table query returns, coloured by key or directly."""
+    b = Builder()
+    step = {
+        "block": "segmentation",
+        "asset": "mask",
+        "select": 9,
+        "select_table": "feats",
+        "select_column": "cell_id",
+        "select_where": {"big": "yes"},
+    }
+    run_steps([{**step, "color": "#123456"}, {**step, "select_where": {"big": "nah"}}], ctx, b)
+    assert b.layers[0]["segments"] == ["9", "2", "3"]
+    assert b.layers[0]["segmentDefaultColor"] == "#123456"
+    assert b.layers[1]["segments"] == ["9"] and "segmentDefaultColor" not in b.layers[1]
+    assert ctx.warnings == ["mask: no rows of table 'feats' match {'big': 'nah'}"]
+    ctx.pack.presets["eng.seg"] = ctx.pack.presets["eng.view"].model_copy(
+        update={"id": "eng.seg", "kind": "segmentation", "settings": {"colors": {"x": "#00ff00"}}}
+    )
+    run_steps(
+        [{"block": "segmentation", "asset": "mask", "preset": "eng.seg", "color_key": "x"}], ctx, b
+    )
+    assert b.layers[-1]["segmentDefaultColor"] == "#00ff00"
 
 
 def test_context_templates(ctx: RenderContext) -> None:
@@ -760,8 +847,45 @@ def test_local_path() -> None:
     """URLs map to scheme/host/path; other schemes have no layout."""
     assert str(local_path("s3://b/k/x.json")) == "s3/b/k/x.json"
     assert str(local_path("https://h.org/a")) == "https/h.org/a"
+    assert str(local_path("co-asset://Asset_1/x.parquet")) == "co-asset/Asset_1/x.parquet"
     with pytest.raises(SourceError):
-        local_path("co-asset://x/y")
+        local_path("ftp://x/y")
+
+
+def test_asset_files(tmp_path: Path) -> None:
+    """co-asset:// files: a cache copy, a folder named like the asset, or one unique match."""
+    cache, data = tmp_path / "cache", tmp_path / "data"
+    (cache / "data-assets" / "id-1").mkdir(parents=True)
+    (cache / "data-assets" / "id-1" / "t.parquet").write_bytes(b"by id")
+    src = HttpSource(cache, asset_roots=[cache / "data-assets", data])
+    assert src.read_bytes("co-asset://A/t.parquet") == b"by id"
+    (data / "A").mkdir(parents=True)
+    (data / "A" / "t.parquet").write_bytes(b"mounted")
+    assert src.file("co-asset://A/t.parquet") == data / "A" / "t.parquet"
+    (cache / "co-asset" / "A").mkdir(parents=True)
+    (cache / "co-asset" / "A" / "t.parquet").write_bytes(b"cached")
+    assert src.read_bytes("co-asset://A/t.parquet") == b"cached"
+    (data / "id-2").mkdir()
+    (data / "id-2" / "u.parquet").write_bytes(b"")
+    (cache / "data-assets" / "id-1" / "u.parquet").write_bytes(b"")
+    with pytest.raises(SourceError, match="several local copies"):
+        src.file("co-asset://B/u.parquet")
+    with pytest.raises(SourceError, match="'C' is not available locally"):
+        find_asset_file("co-asset://C/v.parquet", [tmp_path / "none"])
+    assert HttpSource(None).asset_roots == [sources.CAPSULE_DATA]
+
+
+def test_local_files(tmp_path: Path) -> None:
+    """Readers that need a path get the cache file, a fixture file or a temporary copy."""
+    src = HttpSource(tmp_path, lambda _url: io.BytesIO(b"data"))
+    assert src.file("s3://b/k.parquet") == tmp_path / "s3" / "b" / "k.parquet"
+    temp = HttpSource(None, lambda _url: io.BytesIO(b"data")).file("https://h/k.csv")
+    assert temp.suffix == ".csv" and temp.read_bytes() == b"data"
+    assert DirSource(tmp_path).file("s3://b/k.parquet").read_bytes() == b"data"
+    assert (
+        local_file(MemorySource({"s3://b/x.parquet": b"m"}), "s3://b/x.parquet").read_bytes()
+        == b"m"
+    )
 
 
 def test_default_cache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -827,7 +951,7 @@ def test_http_source_caches(tmp_path: Path) -> None:
     with pytest.raises(SourceError, match="boom"):
         src.read_bytes("https://h/fail")
     with pytest.raises(SourceError, match="unsupported scheme"):
-        src.read_bytes("co-asset://x/y")
+        src.read_bytes("ftp://x/y")
     local = tmp_path / "local.txt"
     local.write_bytes(b"x")
     assert src.read_bytes(str(local)) == b"x"

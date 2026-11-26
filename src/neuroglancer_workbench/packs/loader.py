@@ -627,7 +627,7 @@ def _check_entity(name: str, entity: EntitySpec, p: ProjectSpec) -> list[str]:
         issues.append(f"{where}.members_of: unknown entity '{entity.members_of}'")
     if table is not None and table.columns:
         for field in ("key", "centroid", "member_key"):
-            missing = set(getattr(entity, field) or []) - set(table.columns)
+            missing = set(getattr(entity, field) or []) - set(table.columns) - set(table.computed)
             if missing:
                 table_ref = f"tables.{entity.table}.columns"
                 issues.append(f"{where}.{field}: columns {sorted(missing)} not in {table_ref}")
@@ -789,6 +789,9 @@ def _check_steps(
             issues.append(f"{loc}: missing argument(s) {sorted(spec.required - args.keys())}")
         if args.keys() - spec.allowed:
             issues.append(f"{loc}: unknown argument(s) {sorted(args.keys() - spec.allowed)}")
+        for key, needs in spec.together.items():
+            if key in args and needs - args.keys():
+                issues.append(f"{loc}: '{key}' needs {sorted(needs - args.keys())}")
         inner = scope
         if "var" in spec.required:
             var = args.get("var")
