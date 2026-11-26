@@ -88,6 +88,9 @@ class Workbench:
         self._viewer: Any = None
         self._view: View | None = None
         self._lock = threading.RLock()
+        # True when the live viewer shows the current view; False after a render or link
+        # loaded with show=False, which then is the current view instead.
+        self._live_current = False
         self._packs: dict[str, Pack] = {}
 
     # --- projects ------------------------------------------------------------------------
@@ -319,7 +322,7 @@ class Workbench:
             self._view = view
             out = {"summary": summarize(view.state), "warnings": list(view.warnings)}
             out["ran_with"] = view.ran_with
-            out.update(self._show(view.state) if show else {})
+            out.update(self._show(view.state) if show else self._hold())
         return out
 
     def _show(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -338,9 +341,22 @@ class Workbench:
         try:
             viewer = self._live()
         except ViewerError as err:
+            self._live_current = False
             return {"viewer_warning": f"{err}; use share_link for a link instead"}
         viewer.show(state)
+        self._live_current = True
         return {"viewer_url": viewer.url}
+
+    def _hold(self) -> dict[str, Any]:
+        """Make the latest render the current view without showing it.
+
+        Returns
+        -------
+        dict
+            Nothing to add to the response.
+        """
+        self._live_current = False
+        return {}
 
     def _live(self) -> Any:  # noqa: ANN401
         """Return the live viewer, starting it on first use.
@@ -379,7 +395,17 @@ class Workbench:
         Returns
         -------
         dict
-            Neuroglancer state.
+            Neuroglancer state; raises ``WorkbenchError`` if there is no view yet.
+        """
+        return self._current()[0]
+
+    def _current(self) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Return the current state and its provenance, read together.
+
+        Returns
+        -------
+        tuple[dict, dict or None]
+            State, and the recipe or link it came from (None after an undo).
 
         Raises
         ------
@@ -387,10 +413,11 @@ class Workbench:
             If there is no view yet.
         """
         with self._lock:
-            if self._viewer is not None and self._viewer.state.get("layers"):
-                return self._viewer.state
+            provenance = self._view.ran_with if self._view is not None else None
+            if self._live_current and self._viewer is not None:
+                return self._viewer.state, provenance
             if self._view is not None:
-                return self._view.state
+                return self._view.state, provenance
         raise WorkbenchError("there is no view yet; run a recipe or open a link first")
 
     def get_view(self) -> dict[str, Any]:
@@ -411,8 +438,8 @@ class Workbench:
         dict
             ``url``, ``short`` and any warnings.
         """
-        provenance = self._view.ran_with if self._view is not None else None
-        link = share_link(self.current_state(), self.link_store, self.viewer_url, provenance)
+        state, provenance = self._current()
+        link = share_link(state, self.link_store, self.viewer_url, provenance)
         return {"url": link.url, "short": link.pointer is not None, "warnings": link.warnings}
 
     def open_link(self, url: str, show: bool = True) -> dict[str, Any]:
@@ -442,7 +469,7 @@ class Workbench:
         with self._lock:
             self._view = View(state, url, [], {"link": pointer or "inline"})
             out = {"summary": summarize(state), "pointer": pointer}
-            out.update(self._show(state) if show else {})
+            out.update(self._show(state) if show else self._hold())
         return out
 
     def undo(self) -> dict[str, Any]:
@@ -462,6 +489,10 @@ class Workbench:
             if self._viewer is None:
                 raise WorkbenchError("the live viewer isn't running, so there is nothing to undo")
             done = self._viewer.undo()
+            if done:
+                # The restored view isn't the last render, so its provenance is unknown.
+                self._view = None
+                self._live_current = True
             return {"undone": done, "summary": summarize(self._viewer.state)}
 
     def screenshot(self, width: int = 1200, height: int = 800, timeout: float = 30.0) -> bytes:

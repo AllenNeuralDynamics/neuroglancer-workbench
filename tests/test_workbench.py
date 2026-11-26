@@ -200,6 +200,9 @@ def test_run_recipe_and_view(wb: Workbench) -> None:
     assert wb.open_viewer() == {"viewer_url": FakeViewer.url}
     wb._viewer.state["layers"][-1]["segments"] = ["99"]  # the user selects another cell
     assert wb.get_view()["layers"][-1]["segments"] == ["99"]
+    wb.run_recipe("hcr_ctl", "cell", {**CELL, "cell_id": 6}, show=False)
+    assert wb.get_view()["layers"][-1]["segments"] == ["6"]  # a hidden render is now current
+    assert wb._viewer.state["layers"][-1]["segments"] == ["99"]  # and the user's view is untouched
     with pytest.raises(WorkbenchError, match="missing required parameter"):
         wb.run_recipe("hcr_ctl", "cell", {"mouse": "800792"})
 
@@ -219,7 +222,12 @@ def test_undo_share_and_screenshot(wb: Workbench) -> None:
     s3 = FakeS3()
     wb.link_store = S3LinkStore("s3://b/p/", client=s3)
     assert wb.share()["short"] is True
-    assert "cell" in s3.puts[0]["Metadata"]["ngw-ran-with"]
+    assert s3.puts[0]["Metadata"] == {}  # the restored view's recipe isn't known
+    assert '"segments":["4"]' in s3.puts[0]["Body"].decode()
+    wb.run_recipe("hcr_ctl", "cell", {**CELL, "cell_id": 6}, show=False)
+    wb.share()
+    assert '"cell_id": 6' in s3.puts[1]["Metadata"]["ngw-ran-with"]
+    assert '"segments":["6"]' in s3.puts[1]["Body"].decode()
     assert wb.screenshot(64, 32) == b"\x89PNG"
     wb._viewer.fail_screenshot = True
     with pytest.raises(WorkbenchError, match="no browser"):

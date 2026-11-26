@@ -773,7 +773,7 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.34" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.9" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0,<3" },
     { name = "neuroglancer", marker = "extra == 'live'", specifier = ">=2.40" },
     { name = "numcodecs", specifier = ">=0.13" },
     { name = "numpy", specifier = ">=1.26" },
@@ -786,7 +786,7 @@ provides-extras = ["live", "s3", "mcp"]
 dev = [
     { name = "boto3", specifier = ">=1.34" },
     { name = "interrogate", specifier = ">=1.7.0,<2.0.0" },
-    { name = "mcp", specifier = ">=1.9" },
+    { name = "mcp", specifier = ">=2.0,<3" },
     { name = "neuroglancer", specifier = ">=2.40" },
     { name = "pytest-cov", specifier = ">=7.1.0,<8.0.0" },
     { name = "ruff", specifier = ">=0.15.20,<1.0.0" },

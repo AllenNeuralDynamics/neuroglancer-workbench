@@ -37,7 +37,7 @@ s3 = [
     "boto3>=1.34",
 ]
 mcp = [
-    "mcp>=1.9",
+    "mcp>=2.0,<3",
 ]
 
 [dependency-groups]
@@ -47,7 +47,7 @@ dev = [
     "interrogate>=1.7.0,<2.0.0",
     "neuroglancer>=2.40",
     "boto3>=1.34",
-    "mcp>=1.9",
+    "mcp>=2.0,<3",
 ]
 docs = [
     "Sphinx>=9.1.0,<10.0.0",
