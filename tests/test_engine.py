@@ -722,6 +722,9 @@ def test_panel_layouts() -> None:
     b.layout = {"type": "grid", "max_cols": 3}
     assert panel_layout(b, 0)["type"] == "row"
     assert "position" not in assemble(b, ["z", "y", "x"])
+    b = Builder(view={"gpu_memory_limit_gb": 2, "system_memory_limit_gb": 4.5})
+    state = assemble(b, ["z", "y", "x"])
+    assert (state["gpuMemoryLimit"], state["systemMemoryLimit"]) == (2_000_000_000, 4_500_000_000)
 
 
 def test_views_without_camera_open_on_annotations() -> None:

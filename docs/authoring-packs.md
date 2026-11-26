@@ -63,6 +63,8 @@ Then open a PR and ask a project scientist to review it.
 - `kind` is `image`, `segmentation`, `annotation` or `view`.
 - `extends` names a local preset or `base.<id>`, which must be of the same kind.
 - `settings` are deep-merged over the parent's.
+- View presets may set Neuroglancer's chunk budgets, `gpu_memory_limit_gb` and `system_memory_limit_gb` (defaults
+  1 and 2). They travel with shared links, so raise them only for views that need it (e.g. whole-volume masks).
 
 ### `recipes/<id>.yaml`
 

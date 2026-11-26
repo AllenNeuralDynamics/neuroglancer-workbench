@@ -1,5 +1,7 @@
 id: round_view
-description: One round's fused channels labelled by gene, with the cell mask loaded but hidden.
+description: >
+  One round's fused channels labelled by gene, with the level-2 cell mask loaded but hidden
+  (the full-resolution mask is for close-ups only; see docs/mask-display.md).
 params:
   mouse: {type: str, description: 'Mouse id from the catalog, e.g. "800792".'}
   round: {type: str, description: 'Round key, e.g. "R3".'}
@@ -12,12 +14,12 @@ build:
     genes: "{genes}"
     preset: "{preset}"
   - block: segmentation
-    asset: mask
+    asset: mask_l2
     round: "{round}"
     preset: hcr.mask
     visible: false
   - block: view
-    preset: base.view
+    preset: hcr.overview
 examples:
   - {mouse: "800792", round: R2}
   - {mouse: "800792", round: R2, genes: [Hpse, Tac], preset: hcr.pipeline}

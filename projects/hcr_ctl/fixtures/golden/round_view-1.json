@@ -22,6 +22,7 @@
     "m"
    ]
   },
+  "gpuMemoryLimit": 2000000000,
   "layers": [
    {
     "blend": "additive",
@@ -63,55 +64,7 @@
     "notSelectedAlpha": 0.0,
     "segments": [],
     "selectedAlpha": 0.3,
-    "source": {
-     "transform": {
-      "inputDimensions": {
-       "d0": [
-        0.001,
-        "s"
-       ],
-       "d1": [
-        1,
-        ""
-       ],
-       "d2": [
-        1e-06,
-        "m"
-       ],
-       "d3": [
-        2.4505557964997545e-07,
-        "m"
-       ],
-       "d4": [
-        2.4505557964997545e-07,
-        "m"
-       ]
-      },
-      "outputDimensions": {
-       "c": [
-        1,
-        ""
-       ],
-       "t": [
-        0.001,
-        "s"
-       ],
-       "x": [
-        2.4505557964997545e-07,
-        "m"
-       ],
-       "y": [
-        2.4505557964997545e-07,
-        "m"
-       ],
-       "z": [
-        1e-06,
-        "m"
-       ]
-      }
-     },
-     "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/cell_body_segmentation/segmentation_mask.zarr/0"
-    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/cell_body_segmentation/segmentation_mask_orig_res.zarr",
     "type": "segmentation",
     "visible": false
    }
@@ -126,7 +79,8 @@
   ],
   "showAxisLines": false,
   "showDefaultAnnotations": false,
-  "showScaleBar": true
+  "showScaleBar": true,
+  "systemMemoryLimit": 4000000000
  },
  "warnings": []
 }

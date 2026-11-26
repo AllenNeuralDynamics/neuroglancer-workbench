@@ -43,6 +43,9 @@ on anything new.
     metadata.
   - Level 2 is a bare array in R1, and an OME 0.4 group with `0/` in the warped rounds.
 - **Voxel sizes vary by mouse and round**, so read them from the fused channel's OME metadata; never hard-code them.
+- **Display:** only the level-2 mask is usable in overviews; the level-0 mask hangs the browser beyond about a
+  150 µm field of view. Measurements and options (annotations, meshes, precomputed re-encoding):
+  [docs/mask-display.md](docs/mask-display.md).
 
   | Dataset | Level-0 z, y, x (µm) | Level-2 z, y, x (µm) |
   |---|---|---|

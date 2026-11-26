@@ -19,6 +19,11 @@ _CHROME = {
     "show_axis_lines": "showAxisLines",
     "show_default_annotations": "showDefaultAnnotations",
 }
+# Neuroglancer's chunk-cache budgets (defaults: 1 GB GPU, 2 GB system), set in GB by view presets.
+_MEMORY = {
+    "gpu_memory_limit_gb": "gpuMemoryLimit",
+    "system_memory_limit_gb": "systemMemoryLimit",
+}
 
 
 def dimensions(axes: list[str]) -> dict[str, list[Any]]:
@@ -170,6 +175,9 @@ def assemble(b: Builder, axes: list[str]) -> dict[str, Any]:
     for key, ng_key in _CHROME.items():
         if key in b.view:
             state[ng_key] = bool(b.view[key])
+    for key, ng_key in _MEMORY.items():
+        if b.view.get(key):
+            state[ng_key] = int(float(b.view[key]) * 1e9)
     return state
 
 
