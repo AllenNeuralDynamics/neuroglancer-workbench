@@ -1358,5 +1358,8 @@ def test_center_on_selection(ctx: RenderContext) -> None:
     run_steps([{"block": "view", "center": "selection", "preset": "eng.view"}], ctx, empty)
     assert "center" not in empty.view
     panels = Builder(focus=[[1.0, 2.0, 3.0]])
-    run_steps([{"block": "panel", "layers": [], "view": {"center": "selection"}}], ctx, panels)
-    assert panels.panels[0].view["center"] == [1.0, 2.0, 3.0]
+    selected = {**points, "name": "q", "filter": {"cell_id": 2}}
+    run_steps(
+        [{"block": "panel", "layers": [selected], "view": {"center": "selection"}}], ctx, panels
+    )
+    assert panels.panels[0].view["center"] == panels.focus[1]  # its own cell, not the earlier one

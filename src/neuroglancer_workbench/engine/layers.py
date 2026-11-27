@@ -624,9 +624,10 @@ def panel(args: dict[str, Any], ctx: RenderContext, b: Builder, current: Panel |
     if current is not None:
         raise EngineError("panels can't be nested")
     p = Panel(title=ctx.render(args.get("title")), link=ctx.render(args.get("link") or {}))
+    start = len(b.focus)
     run_steps(args["layers"], ctx, b, p)
     if "view" in args:
-        _apply_view(args["view"], ctx, p.view, b.focus)
+        _apply_view(args["view"], ctx, p.view, b.focus[start:])  # this panel's selection only
     b.panels.append(p)
 
 
