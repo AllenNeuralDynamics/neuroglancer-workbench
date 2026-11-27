@@ -1,5 +1,7 @@
 id: review_round
-description: Start a region-quality review of one round - channels plus an empty, labelled review layer.
+description: >
+  Start a region-quality review of one round - channels, the level-2 cell mask (hidden), and an
+  empty, labelled review layer.
 params:
   mouse: {type: str}
   round: {type: str}
@@ -10,10 +12,15 @@ build:
     round: "{round}"
     genes: "{genes}"
     preset: hcr.default
+  - block: segmentation
+    asset: mask_l2
+    round: "{round}"
+    preset: hcr.mask
+    visible: false
   - block: review_layer
     schema: region_quality
     name: "{round} review"
   - block: view
-    preset: base.view
+    preset: hcr.overview
 examples:
   - {mouse: "800792", round: R2, genes: [Hpse]}

@@ -6,6 +6,7 @@ descriptions below are what the agent reads, so they say when to use each tool.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -16,7 +17,7 @@ INSTRUCTIONS = """\
 Neuroglancer workbench: opens curated views of AIND imaging datasets in Neuroglancer.
 
 Each project (pack) defines its datasets, display presets and view recipes. Typical flow:
-1. list_projects, then describe_project to see recipes and their parameters.
+1. Pick a project and recipe from the catalog below (describe_project has full details).
 2. describe_dataset to see what a dataset holds (e.g. rounds and genes per round).
 3. run_recipe to build a view. It opens in the live viewer; give the user viewer_url.
 4. get_view to see what the user is looking at now (they may have moved or edited it);
@@ -27,6 +28,60 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
 Report the warnings tools return. Don't paste Neuroglancer state JSON to the user;
 use links. Prefer recipes over building views by hand.
 """
+
+
+def instructions(workbench: Workbench) -> str:
+    """Server instructions plus a compact catalog of the projects and their recipes.
+
+    With the catalog up front, an agent can usually call run_recipe directly instead of
+    first calling list_projects and describe_project.
+
+    Parameters
+    ----------
+    workbench : Workbench
+        The session whose packs to list.
+
+    Returns
+    -------
+    str
+        Instructions for the agent.
+    """
+    lines = [INSTRUCTIONS, "Projects (describe_project has full parameter details):"]
+    for project in workbench.list_projects():
+        if "error" in project:
+            lines.append(f"- {project['id']}: invalid ({project['error'].splitlines()[0]})")
+            continue
+        info = workbench.describe_project(project["id"])
+        lines.append(f"- {info['id']}: {info['name']}. Dataset key: {info['dataset_key']}.")
+        for name, entity in workbench.pack(info["id"]).project.entities.items():
+            if entity.label_asset and len(entity.key) == 1:
+                lines.append(
+                    f"  Segment ids in {entity.label_asset} layers are {name} "
+                    f"{entity.key[0]} values: a selected segment 4 is {name} {entity.key[0]} 4."
+                )
+        for recipe in info["recipes"]:
+            params = ", ".join(_signature(name, p) for name, p in recipe["params"].items())
+            lines.append(f"  - {recipe['id']}({params}): {recipe['description']}")
+    return "\n".join(lines) + "\n"
+
+
+def _signature(name: str, param: dict[str, Any]) -> str:
+    """Show one recipe parameter like a Python signature, with its choices.
+
+    Parameters
+    ----------
+    name : str
+        Parameter name.
+    param : dict
+        Its description from ``describe_project``.
+
+    Returns
+    -------
+    str
+        E.g. ``preset="hcr.default" (hcr.default|hcr.pipeline)``.
+    """
+    text = name if param["required"] else f"{name}={json.dumps(param['default'])}"
+    return f"{text} ({'|'.join(map(str, param['choices']))})" if "choices" in param else text
 
 
 def _require_mcp() -> Any:  # noqa: ANN401
@@ -65,7 +120,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         Server ready to ``run()``.
     """
     sdk = _require_mcp()
-    server = sdk.MCPServer("neuroglancer-workbench", instructions=INSTRUCTIONS)
+    server = sdk.MCPServer("neuroglancer-workbench", instructions=instructions(workbench))
 
     def run(method: Callable[..., Any], *args: Any) -> Any:  # noqa: ANN401
         """Call a workbench method, reporting expected failures as tool errors.
@@ -121,7 +176,8 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
 
         `params` are the recipe's parameters, e.g. {"mouse": "800792", "cell_id": 59012,
         "rounds": ["R1", "R2"]}. Empty lists usually mean "all". Returns a compact summary
-        of the view, warnings to pass on, and viewer_url for the user to open.
+        of the view, warnings to pass on, and viewer_url for the user to open. A recipe
+        with a review layer starts a review, as start_review does.
         """
         return run(workbench.run_recipe, project, recipe, params, show)
 

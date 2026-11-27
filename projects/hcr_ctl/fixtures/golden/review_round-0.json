@@ -22,6 +22,7 @@
     "m"
    ]
   },
+  "gpuMemoryLimit": 2000000000,
   "layers": [
    {
     "blend": "additive",
@@ -32,13 +33,23 @@
      "normalized": {
       "range": [
        90,
-       1200
+       500
       ]
      }
     },
     "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr",
     "type": "image",
     "visible": true
+   },
+   {
+    "hideSegmentZero": true,
+    "name": "R2 cells",
+    "notSelectedAlpha": 0.0,
+    "segments": [],
+    "selectedAlpha": 0.3,
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+    "type": "segmentation",
+    "visible": false
    },
    {
     "annotationProperties": [
@@ -120,11 +131,17 @@
    }
   ],
   "layout": "xy",
+  "position": [
+   1133.9946948302613,
+   1135.5875560979862,
+   602.5,
+   0.5,
+   0.5
+  ],
   "showAxisLines": false,
   "showDefaultAnnotations": false,
-  "showScaleBar": true
+  "showScaleBar": true,
+  "systemMemoryLimit": 4000000000
  },
- "warnings": [
-  "auto-contrast unavailable (not in fixtures: s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr/.zattrs (add it with `ngw project fetch-fixture`)); using fallback range [90, 1200]"
- ]
+ "warnings": []
 }

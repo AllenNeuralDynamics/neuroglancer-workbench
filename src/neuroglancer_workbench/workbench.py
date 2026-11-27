@@ -26,7 +26,7 @@ from neuroglancer_workbench.engine.sources import DataSource, SourceError
 from neuroglancer_workbench.packs import Pack, PackValidationError, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
 from neuroglancer_workbench.review.session import default_review_dir
-from neuroglancer_workbench.review.tools import ReviewTools
+from neuroglancer_workbench.review.tools import ReviewTools, has_review_layer
 from neuroglancer_workbench.viewers import (
     LinkError,
     LinkStore,
@@ -301,6 +301,8 @@ class Workbench(ReviewTools):
     ) -> dict[str, Any]:
         """Render a recipe; show it in the live viewer when asked.
 
+        A recipe with a review layer starts (or resumes) a review, as :meth:`start_review`.
+
         Parameters
         ----------
         project : str
@@ -318,6 +320,9 @@ class Workbench(ReviewTools):
             View summary, warnings, provenance and where to see it; raises
             ``WorkbenchError`` if the recipe can't be rendered.
         """
+        spec = self.pack(project).recipes.get(recipe)
+        if spec is not None and has_review_layer(spec.build):
+            return self.start_review(project, params, recipe, show=show)
         return self._present(self._render(project, recipe, params), show)
 
     def _render(self, project: str, recipe: str, params: dict[str, Any]) -> View:

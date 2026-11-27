@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from neuroglancer_workbench.packs.models import GridRef
+
 from . import zarr
 from .context import EngineError, RenderContext
 from .sources import SourceError
@@ -66,6 +68,8 @@ class Builder:
         Panel arrangement (``type``, ``max_cols``).
     reviews : list[dict]
         Review layers: ``layer`` name, ``schema`` id and the ``variables`` it was made with.
+    default_center : list[float] or None
+        Centre of the first image volume, used when nothing else sets the camera.
     """
 
     layers: list[dict[str, Any]] = field(default_factory=list)
@@ -73,6 +77,7 @@ class Builder:
     view: dict[str, Any] = field(default_factory=dict)
     layout: dict[str, Any] | None = None
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    default_center: list[float] | None = None
 
     def add(self, layer: dict[str, Any], panel: Panel | None) -> None:
         """Add a layer, keeping names unique, and attach it to a panel.
@@ -321,6 +326,9 @@ def image_channels(
         named = w.with_vars(**{label_name: label if label is not None else "?"})
         visible = args.get("visible", str(channel) not in settings.get("hidden_channels", []))
         color = settings.get("colors", {}).get(str(channel), settings.get("color", "#ffffff"))
+        contrast = settings.get("channel_contrast", {}).get(str(channel)) or settings.get(
+            "contrast", {}
+        )
         layer = {
             "type": "image",
             "name": str(
@@ -328,14 +336,20 @@ def image_channels(
             ),
             "source": layer_source(w, args["asset"]),
             "shader": IMAGE_SHADER.format(color=color),
-            "shaderControls": {
-                "normalized": {"range": _contrast(w, url, settings.get("contrast", {}))}
-            },
+            "shaderControls": {"normalized": {"range": _contrast(w, url, contrast)}},
             "opacity": settings.get("opacity", 1.0),
             "blend": settings.get("blend", "additive"),
             "visible": bool(c.render(visible)),
         }
         b.add(layer, panel)
+    if b.default_center is None and c.project.assets[args["asset"]].format == "ome_zarr":
+        # Every channel shares the grid, so read it once (at the default channel).
+        # Neuroglancer centres a fresh view on the volume, but a live viewer keeps a
+        # (scrambled) earlier position, so states always carry their own.
+        try:
+            b.default_center = c.grid_center_um(GridRef(asset=args["asset"], level=0))
+        except SourceError:
+            pass
 
 
 def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
@@ -546,7 +560,16 @@ def annotations_from_table(
     """
     settings = ctx.pack.resolve_preset(ctx.render(args.get("preset", "base.annotation_points")))
     table = args["table"]
-    rows = ctx.table_rows(table, ctx.render(args.get("filter") or {}))
+    filters = ctx.render(args.get("filter") or {})
+    rows = ctx.table_rows(table, filters)
+    for column, wanted in filters.items():
+        # Against this column's filter alone, so another column's miss isn't blamed on it.
+        found = {row.get(column) for row in ctx.table_rows(table, {column: wanted})}
+        missing = [
+            v for v in (wanted if isinstance(wanted, list) else [wanted]) if str(v) not in found
+        ]
+        if missing:
+            ctx.warn(f"{ctx.render(args['name'])}: {column} {missing} not in table '{table}'")
     unique = ctx.render(args.get("unique_by") or [])
     if unique:
         seen, kept = set(), []

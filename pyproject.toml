@@ -39,9 +39,14 @@ s3 = [
 mcp = [
     "mcp>=2.0,<3",
 ]
+evals = [
+    "anthropic>=0.60",
+    "mcp>=2.0,<3",
+]
 
 [dependency-groups]
 dev = [
+    "anthropic>=0.60",
     "ruff>=0.15.20,<1.0.0",
     "pytest-cov>=7.1.0,<8.0.0",
     "interrogate>=1.7.0,<2.0.0",

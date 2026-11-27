@@ -99,7 +99,7 @@ def _panels(layout: Any, dims: dict[str, Any]) -> list[dict[str, Any]]:  # noqa:
     Returns
     -------
     list[dict]
-        One entry per panel: its layers and, if unlinked, its position.
+        One entry per panel: its layers and, if it has its own position, that position.
     """
     if not isinstance(layout, dict):
         return []
@@ -107,7 +107,7 @@ def _panels(layout: Any, dims: dict[str, Any]) -> list[dict[str, Any]]:  # noqa:
         return [p for child in layout.get("children", []) for p in _panels(child, dims)]
     panel: dict[str, Any] = {"layers": list(layout.get("layers", []))}
     position = layout.get("position")
-    if isinstance(position, dict) and position.get("link") == "unlinked":
+    if isinstance(position, dict) and position.get("link") in ("unlinked", "relative"):
         panel["position_um"] = _position_um(dims, position.get("value"))
     return [panel]
 

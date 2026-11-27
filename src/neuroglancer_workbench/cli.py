@@ -338,6 +338,165 @@ def _mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval_run(args: argparse.Namespace) -> int:
+    """Run eval cases and write results and a report.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``eval run`` arguments.
+
+    Returns
+    -------
+    int
+        0 if every run passed, 1 if any failed, 2 if the cases are invalid, 3 if a model
+        can't be used (bad key, no credit).
+    """
+    import asyncio  # noqa: PLC0415
+    import logging  # noqa: PLC0415
+
+    from neuroglancer_workbench import evals  # noqa: PLC0415 - needs the evals extra
+
+    for noisy in ("httpx", "httpx2", "mcp"):  # request lines and expected tool errors
+        logging.getLogger(noisy).setLevel(logging.CRITICAL)
+
+    packs = Path(args.dir)
+    paths = [Path(p) for p in args.cases] or [p / "evals" for p in discover_packs(packs)]
+    try:
+        cases = evals.load_cases([p for p in paths if p.exists()])
+    except evals.CaseError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    if args.only:
+        pick = re.compile(args.only)
+        cases = [
+            c for c in cases if pick.search(f"{c.project}/{c.id}") or any(map(pick.search, c.tags))
+        ]
+    if not cases:
+        print("error: no cases selected", file=sys.stderr)
+        return 2
+    names = [m.strip() for m in args.models.split(",") if m.strip()]
+    if any(n != "scripted" for n in names):
+        evals.load_env_key(Path(args.env_file), args.key_env)
+    factories = [
+        evals.ScriptedModel if n == "scripted" else (lambda _case, n=n: evals.AnthropicModel(n))
+        for n in names
+    ]
+
+    def progress(result: evals.Result) -> None:
+        """Print one line per finished run.
+
+        Parameters
+        ----------
+        result : evals.Result
+            The run.
+        """
+        mark = "PASS" if result.passed else "FAIL"
+        detail = "" if result.passed else "  " + "; ".join(result.failures)[:300]
+        print(
+            f"{mark} {result.model:<20} {result.case:<32} {result.seconds:6.1f}s{detail}",
+            flush=True,
+        )
+
+    print(f"{len(cases)} cases x {len(names)} models x {args.repeat}", flush=True)
+    try:
+        results = asyncio.run(
+            evals.run_matrix(
+                cases, factories, packs, args.repeat, args.offline, args.concurrency, progress
+            )
+        )
+    except evals.FatalModelError as err:
+        print(f"error: stopped: {err}", file=sys.stderr)
+        return 3
+    out = Path(args.out) if args.out else Path("evals/results") / time.strftime("%Y%m%d-%H%M%S")
+    jsonl, report = evals.write_results(results, out)
+    print(f"\n{evals.report_markdown(results, details=False)}\nwrote {jsonl} and {report}")
+    return 0 if all(r.passed for r in results) else 1
+
+
+def _eval_report(args: argparse.Namespace) -> int:
+    """Print the report for saved results, or rewrite its ``report.md``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``eval report`` arguments.
+
+    Returns
+    -------
+    int
+        Always 0.
+    """
+    from neuroglancer_workbench import evals  # noqa: PLC0415
+    from neuroglancer_workbench.evals.shots import load_shots  # noqa: PLC0415
+
+    paths = [Path(p) for p in args.results]
+    results = [r for path in paths for r in evals.read_results(path)]
+    text = evals.report_markdown(results, load_shots(paths[0].parent))
+    if args.write:
+        (paths[0].parent / "report.md").write_text(text, encoding="utf-8")
+        print(f"wrote {paths[0].parent / 'report.md'}")
+    else:
+        print(text)
+    return 0
+
+
+def _eval_shots(args: argparse.Namespace) -> int:
+    """Screenshot the views eval runs ended with, then rewrite the report with them.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``eval shots`` arguments.
+
+    Returns
+    -------
+    int
+        0 if at least one view was captured, 1 otherwise.
+    """
+    from neuroglancer_workbench import evals  # noqa: PLC0415
+    from neuroglancer_workbench.evals.shots import take_screenshots  # noqa: PLC0415
+
+    path = Path(args.results)
+    results = evals.read_results(path)
+    width, height = (int(v) for v in args.size.lower().split("x"))
+    try:
+        viewer = LiveViewer(args.bind, args.port)
+    except ViewerError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(f"viewer: {viewer.url}  (open it in a browser and keep the tab visible)", flush=True)
+    if args.open:
+        webbrowser.open(viewer.url)
+
+    def progress(case: str, error: str | None) -> None:
+        """Print one line per case.
+
+        Parameters
+        ----------
+        case : str
+            Case.
+        error : str or None
+            Why it failed, or None.
+        """
+        print(f"{'FAIL' if error else 'shot'} {case}{'  ' + error if error else ''}", flush=True)
+
+    index = take_screenshots(
+        results,
+        path.parent,
+        viewer,
+        (width, height),
+        args.prefer,
+        timeout=args.timeout,
+        on_shot=progress,
+        redo=args.redo,
+    )
+    report = path.parent / "report.md"
+    report.write_text(evals.report_markdown(results, index), encoding="utf-8")
+    print(f"{len(index)} screenshots; wrote {report}")
+    return 0 if index else 1
+
+
 def _wait_forever() -> None:
     """Block until Ctrl+C."""
     try:
@@ -499,6 +658,49 @@ def build_parser() -> argparse.ArgumentParser:
         "--transport", choices=["stdio", "streamable-http"], default="stdio", help="MCP transport"
     )
     mcp.set_defaults(func=_mcp)
+
+    evals = groups.add_parser("eval", help="evaluate models driving the MCP tools")
+    eval_cmds = evals.add_subparsers(dest="command", required=True)
+    run = eval_cmds.add_parser("run", help="run eval cases with one or more models")
+    run.add_argument(
+        "cases", nargs="*", help="case files or folders (default: every pack's evals/ folder)"
+    )
+    run.add_argument(
+        "--models",
+        default="scripted",
+        help="comma-separated: scripted, haiku, sonnet, opus, fable or a model id",
+    )
+    run.add_argument("--only", help="regex on <pack>/<case id> or tags to select cases")
+    run.add_argument("--repeat", type=int, default=1, help="runs per case and model")
+    run.add_argument("--concurrency", type=int, default=4, help="runs in flight at once")
+    run.add_argument("--offline", action="store_true", help="read only the packs' fixtures")
+    run.add_argument("--dir", default="projects", help="directory holding packs")
+    run.add_argument("--env-file", default=".env", help=".env file holding the API key")
+    run.add_argument(
+        "--key-env", default="ANTHROPIC_API_KEY", help="variable holding the Anthropic API key"
+    )
+    run.add_argument("--out", help="output folder (default: evals/results/<time>)")
+    run.set_defaults(func=_eval_run)
+    report = eval_cmds.add_parser("report", help="re-render the report from results.jsonl")
+    report.add_argument("results", nargs="+", help="results.jsonl files (combined)")
+    report.add_argument(
+        "--write", action="store_true", help="rewrite report.md beside the first results file"
+    )
+    report.set_defaults(func=_eval_report)
+    shots = eval_cmds.add_parser(
+        "shots", help="screenshot each case's final view in a live viewer, for the report"
+    )
+    shots.add_argument("results", help="results.jsonl")
+    shots.add_argument("--prefer", help="take views from this model when it passed (substring)")
+    shots.add_argument("--size", default="960x600", help="image size, WIDTHxHEIGHT")
+    shots.add_argument("--timeout", type=float, default=120.0, help="seconds per screenshot")
+    shots.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
+    shots.add_argument("--port", type=int, default=0, help="port (default: any free port)")
+    shots.add_argument("--open", action="store_true", help="open the viewer in a browser")
+    shots.add_argument(
+        "--redo", action="store_true", help="recapture cases that already have a screenshot"
+    )
+    shots.set_defaults(func=_eval_shots)
     return parser
 
 

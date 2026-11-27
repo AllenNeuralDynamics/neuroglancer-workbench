@@ -69,7 +69,9 @@ def test_recipe_render_offline(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([*args, "--offline", "--dir", str(PROJECTS)]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("https://")
-    assert "warning: auto-contrast unavailable" in captured.err
+    missing = ["recipe", "render", "hcr_ctl", "cell", "-p", "mouse=800792", "-p", "round=R2"]
+    assert main([*missing, "-p", "cell_id=999999", "--offline", "--dir", str(PROJECTS)]) == 0
+    assert "warning: cell {'cell_id': 999999} not found" in capsys.readouterr().err
     assert main([*args, "--offline", "--json", "--dir", str(PROJECTS)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ran_with"]["params"]["round"] == "R2"

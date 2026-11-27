@@ -27,6 +27,8 @@ uv run ngw project init my_project --name "My project"
 uv run ngw project validate projects/my_project      # repeat until clean
 uv run ngw recipe render my_project overview -p dataset=...   # open the link and check it
 uv run pytest projects/my_project                    # the same checks, as contract tests
+# 3. Add evals/ cases for what scientists will ask, then try them with a real model
+uv run ngw eval run projects/my_project/evals --offline --models haiku
 ```
 
 Then open a PR and ask a project scientist to review it.
@@ -61,6 +63,11 @@ Then open a PR and ask a project scientist to review it.
 - `kind` is `image`, `segmentation`, `annotation` or `view`.
 - `extends` names a local preset or `base.<id>`, which must be of the same kind.
 - `settings` are deep-merged over the parent's.
+- Image presets set `colors` and `channel_contrast` per channel (keyed by the channel variable, e.g. wavelength);
+  channels without an entry use `color` and `contrast`. `contrast` is `{method: fixed, range}` or
+  `{method: percentile, low, high, from_level, fallback_range}` (sampled from one chunk, so slower to render).
+- View presets may set Neuroglancer's chunk budgets, `gpu_memory_limit_gb` and `system_memory_limit_gb` (defaults
+  1 and 2). They travel with shared links, so raise them only for views that need it (e.g. whole-volume masks).
 
 ### `recipes/<id>.yaml`
 
@@ -116,6 +123,47 @@ uv run ngw recipe render my_project overview -p dataset=... --offline   # what t
 A file missing from the fixtures fails the render, and the message names the URL to fetch. The exception is
 auto-contrast: a channel without fixture chunks falls back to the preset's `fallback_range`, with a warning.
 
+### `evals/*.yaml`
+
+Agent eval cases: what a scientist asks, and how to tell that an agent driving the MCP tools got it right. A file
+holds one case or `cases: [...]`; cases run offline against `fixtures/data`, so use datasets and ids the fixtures
+cover.
+
+```yaml
+cases:
+  - id: cell_in_round                 # unique in the pack
+    description: Go to one cell in one round.
+    tags: [navigation]
+    setup:                            # optional starting state; each tool call must succeed
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - set_position: [283.4, 189.8, 124.5]   # as if the user navigated here (µm)
+    turns:
+      - user: Take me to cell 4 in round 2 of mouse 800792.
+        script:                       # the ideal run: tool calls, then the answer
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+          - answer: Cell 4 in R2 is open.
+    checks:
+      - recipe: cell
+      - segments: {layer: "cells$", ids: [4]}
+      - centered_on: {entity: cell, dataset: "800792", key: {cell_id: 4}, rounds: [R2], tolerance_um: 2}
+      - max_tool_calls: 5
+```
+
+- **Scripts:** `pytest` replays every script through the real tools and runs the checks. This proves each case is
+  solvable and each check is right, without calling a model.
+- **Checks:**
+  - tools: `tool_called`, `tool_not_called`, `tool_args` (subset match), `max_tool_calls`;
+  - the resulting view: `recipe`, `layers` (`contains`, `not_contains`, `visible`, `hidden`; regexes), `segments`,
+    `panels`, `annotations`, `centered_on`;
+  - the review: `review` (`regions`, `labels`, `matching`), `exported`;
+  - the answer: `answer` (`contains`, `contains_any`, `matches` and `not_matches` (regexes), `not_contains`,
+    `asks`). Prefer regexes for numbers and ids: `contains: ["2"]` would also match "R2", and `not_contains: ["14"]`
+    would also match a temp path such as `tmp7oqs014x`.
+- **Write checks on outcomes, not paths.** A model may call `describe_project` first or pass a different but valid
+  parameter; check the view it ends with. Keep `max_tool_calls` generous, since it is a budget, not the ideal.
+
 ## How rendering works
 
 - **Sources:** online renders read public S3 over HTTPS, cached under the shared cache (`NGW_CACHE_DIR`,
@@ -127,4 +175,11 @@ auto-contrast: a channel without fixture chunks falls back to the preset's `fall
   loaded as plain `zarr://` sources, and Neuroglancer reads their scales. Bare arrays (no OME metadata, e.g.
   masks) get a transform from their `grid` or `voxel_size`.
 - **Table coordinates:** voxel indices are converted to the centre of the voxel, `(i + 0.5) × size`.
+- **Camera:** a view's position comes from its `view` block's `center`, else the first annotation point, else the
+  centre of the first OME-Zarr image volume (read from level 0's `.zarray`; add it to fixtures). States always carry
+  a position, because a live viewer switching to a state without one keeps a scrambled earlier position
+  ([google/neuroglancer#885](https://github.com/google/neuroglancer/issues/885)).
+- **Per-panel positions:** a panel with `link: {position: unlinked}` is written with Neuroglancer's `relative` link.
+  With three or more `unlinked` panels, Neuroglancer gives all but the last the global position while layers load,
+  in live viewers and fresh links alike; `relative` panels keep their own. Panels still pan independently.
 - **Output:** `ngw recipe render --json` prints the state, the warnings and the resolved parameters.

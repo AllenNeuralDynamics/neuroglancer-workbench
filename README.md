@@ -16,7 +16,7 @@ the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
 > checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer, region
-> review, the MCP server and the `ngw` CLI work. The eval harness is next. Design:
+> review, the MCP server, the `ngw` CLI and the agent eval harness work. Design:
 > [docs/proposal.md](docs/proposal.md). Tracking: #3. Successor to
 > [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
@@ -96,6 +96,8 @@ From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1
 | `cells_in_regions` | Cells whose centroids fall in the (filtered) regions, with a CSV of every match |
 
 - **Small responses:** tools return summaries and links, never whole states.
+- **Catalog up front:** the server's instructions list each pack's recipes and parameters, so agents can usually call
+  `run_recipe` straight away.
 - **Errors:** expected failures come back as readable tool errors, e.g. an unknown project lists the known ones.
 - **Pack location:** `--packs` or `NGW_PACKS_DIR` (default `./projects`).
 - **Shared core:** the tools are thin wrappers over `neuroglancer_workbench.workbench.Workbench`, which notebooks
@@ -107,7 +109,8 @@ Region review lets you sweep a volume and record judgements as data. For example
 "Vip expression looks weak in this box".
 
 - **Starting:** ask an agent to start a review, or call `Workbench().start_review("hcr_ctl", {"mouse": "800792",
-  "round": "R2"})`. The view opens with a review layer selected.
+  "round": "R2"})`. Running a recipe with a review layer does the same. The view opens with a review layer
+  selected.
 - **Drawing:** in the viewer, Ctrl+click twice to draw a box.
 - **Labelling:** hover over a box and press **Alt+1…9** to set the schema's main field (Alt+0 clears it). For
   `hcr_ctl`, Alt+1/2/3 mean good/marginal/bad alignment.
@@ -136,7 +139,35 @@ contract tests, so `pytest projects/` tests every pack.
 | 1 · schema | ✅ | Files validate; templates, presets, assets, tables, entities, blocks and parameters cross-reference correctly |
 | 2 · render | ✅ | Every recipe example renders offline from `fixtures/data` and matches its golden snapshot (`--ngw-update-golden` refreshes) |
 | 3 · data contract | planned | Assets exist and match fixtures; tables have declared columns (`-m network`) |
-| 4 · agent evals | planned | The pack's `evals/` cases through the eval harness |
+| 4 · agent evals | ✅ scripted / on demand | Every pack's `evals/` scripts pass in `pytest`; real models run with `ngw eval run` |
+
+## Agent evals
+
+`ngw eval run` drives models through the same MCP tools a coding agent uses (in-process, with a headless viewer),
+then checks the resulting view, review and answer. Cases live in each pack's `evals/` folder (format:
+[docs/authoring-packs.md](docs/authoring-packs.md#evalsyaml)).
+
+```bash
+uv sync --extra evals
+uv run ngw eval run --offline                                   # scripted ideal runs (what CI checks)
+uv run ngw eval run --offline --models haiku,sonnet,opus,fable --repeat 3 \
+    --env-file ../.env --key-env ANTHROPIC_API_KEY_NGWB_DEV     # the model matrix
+uv run ngw eval run --offline --models haiku --only review      # regex on case id or tag
+uv run ngw eval report evals/results/<run>/results.jsonl
+uv run ngw eval shots evals/results/<run>/results.jsonl --prefer haiku   # open the printed viewer URL in a browser
+```
+
+- **Output:** `evals/results/<time>/results.jsonl` (one record per run, with each turn's prompt and answer, tool
+  calls, tokens, timings, failures and the final view state) and `report.md`.
+- **Report:** per model pass@1, pass^k (every repeat passed), tool calls, p50/p95 seconds (split into model and tool
+  time), tokens and USD per task; then a case × model matrix, the failures, and a section per case with its
+  description, prompt, checks and each model's tool calls and answer.
+- **Screenshots:** `ngw eval shots` replays one passing run's final view per case in a live viewer and captures it
+  for the report. Keep the browser tab visible; a rerun captures only missing cases (`--redo` for all).
+- **Example:** [docs/evals/2026-11-26-haiku-sonnet/report.md](docs/evals/2026-11-26-haiku-sonnet/report.md).
+- **Stopping early:** a rejected key or an empty account stops the matrix (exit 3) instead of failing every case.
+- **Offline vs online:** `--offline` reads the pack fixtures (fast, deterministic; renders note fallback contrast).
+  Without it, tools read public S3 through the shared cache.
 
 ## Installation
 

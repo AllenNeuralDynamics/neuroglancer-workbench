@@ -1,0 +1,120 @@
+# Region review: start, mark, label, summarize, export, query.
+cases:
+  - id: start_review
+    description: Start a quality review of one round and tell the user how to draw and label.
+    tags: [review]
+    turns:
+      - user: I want to review the alignment quality of round 2 of mouse 800792.
+        script:
+          - tool: start_review
+            args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+          - answer: The R2 review is open. Ctrl+click to draw boxes; Alt+1/2/3 label the hovered region good/marginal/bad.
+    checks:
+      - layers: {contains: [review]}
+      - review: {regions: 0}
+      - answer: {contains: [alt]}
+      - max_tool_calls: 5
+
+  - id: mark_here_bad
+    description: Mark where the user navigated to as bad alignment.
+    tags: [review]
+    setup:
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - set_position: [283.41, 189.8, 124.5]
+    turns:
+      - user: The alignment here looks bad, mark it.
+        script:
+          - tool: mark_region
+            args: {labels: {alignment: bad}}
+          - answer: Marked the current view as bad alignment.
+    checks:
+      - tool_not_called: start_review
+      - review: {regions: 1, labels: {alignment: bad}}
+      - max_tool_calls: 3
+
+  - id: label_last_two
+    description: Label the most recent regions with two fields at once.
+    tags: [review]
+    setup:
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - tool: mark_region
+        args: {labels: {alignment: good}, center_um: [200, 200, 124.5]}
+      - tool: mark_region
+        args: {center_um: [283.41, 189.8, 124.5]}
+      - tool: mark_region
+        args: {center_um: [400, 300, 124.5]}
+    turns:
+      - user: Label the last two regions I drew as weak Vip expression.
+        script:
+          - tool: label_regions
+            args: {labels: {expression: weak, gene: Vip}, last: 2}
+          - answer: Labelled the last two regions as weak Vip expression.
+    checks:
+      - review: {regions: 3, labels: {expression: weak, gene: Vip}, matching: 2}
+      - review: {labels: {alignment: good}, matching: 1}
+      - max_tool_calls: 4
+
+  - id: count_bad
+    description: Answer a question about the review from its summary.
+    tags: [review]
+    setup:
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - tool: mark_region
+        args: {labels: {alignment: bad}, center_um: [200, 200, 124.5]}
+      - tool: mark_region
+        args: {labels: {alignment: good}, center_um: [283.41, 189.8, 124.5]}
+      - tool: mark_region
+        args: {labels: {alignment: bad}, center_um: [400, 300, 124.5]}
+    turns:
+      - user: How many regions have I marked as bad alignment so far?
+        script:
+          - tool: review_summary
+            args: {}
+          - answer: Two regions are marked bad (one good, three in total).
+    checks:
+      - tool_called: review_summary
+      - answer: {matches: ['(?<![\w.])(2|two)(?!\w|\.\d)']}
+      - max_tool_calls: 3
+
+  - id: export_csv
+    description: Export the review for downstream analysis.
+    tags: [review]
+    setup:
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - tool: mark_region
+        args: {labels: {alignment: bad}, center_um: [283.41, 189.8, 124.5]}
+    turns:
+      - user: Export my review so I can load it in pandas.
+        script:
+          - tool: export_review
+            args: {}
+          - answer: Exported the review to a CSV with one row per region.
+    checks:
+      - exported: true
+      - answer: {contains: [csv]}
+      - max_tool_calls: 3
+
+  - id: cells_in_bad
+    description: List the cells inside the regions marked bad.
+    tags: [review, tables]
+    setup:
+      - tool: start_review
+        args: {project: hcr_ctl, params: {mouse: "800792", round: R2}}
+      - tool: mark_region
+        args: {labels: {alignment: bad}, center_um: [283.41, 189.8, 124.5], size_um: 20}
+      - tool: mark_region
+        args: {labels: {alignment: good}, center_um: [114.6, 29.9, 131.5], size_um: 20}
+    turns:
+      - user: Which cells fall inside the regions I marked as bad alignment?
+        script:
+          - tool: cells_in_regions
+            args: {where: {alignment: bad}}
+          - answer: One cell, cell 4, is inside the bad region.
+    checks:
+      - tool_args: {tool: cells_in_regions, args: {where: {alignment: bad}}}
+      - answer: {matches: ['(?<![\w.])4(?!\w|\.\d)'], not_matches: ['(?<![\w.])14(?!\w|\.\d)']}
+      - max_tool_calls: 3

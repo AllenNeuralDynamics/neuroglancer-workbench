@@ -238,6 +238,7 @@ def eng_pack_files() -> dict[str, Any]:
             "extends": "base.image",
             "settings": {
                 "colors": {"488": "#00ff00"},
+                "channel_contrast": {"561": {"method": "fixed", "range": [5, 6]}},
                 "hidden_channels": ["405"],
                 "label": "{round} {gene}",
                 "contrast": {
@@ -423,6 +424,7 @@ def test_passport_renders_one_panel_per_round(pack: Pack, source: MemorySource) 
     r1 = view.state["layers"][1]
     assert r1["source"] == "zarr://s3://b/r1/ch_488.zarr"
     assert r1["shaderControls"]["normalized"]["range"] == [1.0, 63.0]
+    assert view.state["layers"][2]["shaderControls"]["normalized"]["range"] == [5, 6]
     assert '"#00ff00"' in r1["shader"]
     assert view.state["layers"][0]["visible"] is False
     mask = view.state["layers"][3]
@@ -668,6 +670,22 @@ def test_block_errors(ctx: RenderContext) -> None:
     assert any("color_by" in w for w in ctx.warnings)
 
 
+def test_missing_filter_values_warn(ctx: RenderContext) -> None:
+    """Each filter column's missing values are reported on their own, not blamed on others."""
+    step = {
+        "block": "annotations_from_table",
+        "table": "cells",
+        "name": "p",
+        "centroid": ["z", "y", "x"],
+        "filter": {"tag": "zz", "cell_id": [1, 2, 3], "n": []},
+    }
+    run_steps([step], ctx, Builder())
+    assert [w for w in ctx.warnings if "not in table" in w] == [
+        "p: tag ['zz'] not in table 'cells'",
+        "p: cell_id [3] not in table 'cells'",
+    ]
+
+
 def test_contrast_without_fallback(ctx: RenderContext) -> None:
     """A percentile window that can't be computed fails when there's no fallback."""
     preset = ctx.pack.presets["eng.image"]
@@ -706,6 +724,9 @@ def test_panel_layouts() -> None:
     b.layout = {"type": "grid", "max_cols": 3}
     assert panel_layout(b, 0)["type"] == "row"
     assert "position" not in assemble(b, ["z", "y", "x"])
+    b = Builder(view={"gpu_memory_limit_gb": 2, "system_memory_limit_gb": 4.5})
+    state = assemble(b, ["z", "y", "x"])
+    assert (state["gpuMemoryLimit"], state["systemMemoryLimit"]) == (2_000_000_000, 4_500_000_000)
 
 
 def test_views_without_camera_open_on_annotations() -> None:
@@ -901,6 +922,64 @@ def test_zarr_metadata() -> None:
         zarr.voxel_size_um(src, "ft", 0)
     with pytest.raises(SourceError, match="no OME-Zarr multiscales"):
         zarr.coarsest_level(src, "bare")
+
+
+def test_zarr_extent() -> None:
+    """Bounds come from the level's shape, scale and translation, in µm."""
+    shifted = ome(unit="nanometer")
+    shifted["multiscales"][0]["datasets"][0]["coordinateTransformations"].append({
+        "type": "translation",
+        "translation": [0, 0, 100, 0, 0],
+    })
+    shape = json.dumps({"shape": [1, 1, 10, 8, 4]}).encode()
+    files = {
+        "um/.zattrs": json.dumps(ome()).encode(),
+        "um/0/.zarray": shape,
+        "nm/.zattrs": json.dumps(shifted).encode(),
+        "nm/0/.zarray": shape,
+        "ft/.zattrs": json.dumps(ome(unit="foot")).encode(),
+        "ft/0/.zarray": shape,
+    }
+    src = MemorySource(files)
+    assert zarr.extent_um(src, "um") == {"z": (0.0, 20.0), "y": (0.0, 4.0), "x": (0.0, 2.0)}
+    assert zarr.extent_um(src, "nm")["z"] == pytest.approx((0.1, 0.12))
+    with pytest.raises(SourceError, match="no pyramid level 3"):
+        zarr.extent_um(src, "um", 3)
+    with pytest.raises(SourceError, match="unsupported unit 'foot'"):
+        zarr.extent_um(src, "ft")
+    # Multiscale-level transforms apply on top; old (0.3) layouts are reported, not crashed on.
+    outer = ome()
+    outer["multiscales"][0]["coordinateTransformations"] = [
+        {"type": "translation", "translation": [0, 0, 5, 0, 0]}
+    ]
+    old = {"multiscales": [{"axes": ["z", "y", "x"], "datasets": [{"path": "0"}]}]}
+    files.update({
+        "outer/.zattrs": json.dumps(outer).encode(),
+        "outer/0/.zarray": shape,
+        "old/.zattrs": json.dumps(old).encode(),
+        "old/0/.zarray": shape,
+    })
+    assert zarr.extent_um(src, "outer")["z"] == (5.0, 25.0)
+    with pytest.raises(SourceError, match="can't read the volume's bounds"):
+        zarr.extent_um(src, "old")
+
+
+def test_views_centre_on_the_volume(ctx: RenderContext) -> None:
+    """A view with images and no camera is centred on the first image volume."""
+    ctx.source.files["s3://b/r1/ch_405.zarr/0/.zarray"] = json.dumps({
+        "shape": [1, 1, 10, 8, 4]
+    }).encode()
+    b = Builder()
+    run_steps([{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], ctx, b)
+    assert b.default_center == [1.0, 2.0, 10.0]
+    assert assemble(b, ["t", "c", "z", "y", "x"])["position"][:3] == [1.0, 2.0, 10.0]
+    flat = ome()
+    flat["multiscales"][0]["axes"][2]["type"] = "channel"  # no z: no centre, and no crash
+    ctx.source.files["s3://b/r1/ch_405.zarr/.zattrs"] = json.dumps(flat).encode()
+    fresh = RenderContext(ctx.pack, ctx.source, ctx.record, ctx.variables)
+    b = Builder()
+    run_steps([{"block": "image_channels", "asset": "fused", "preset": "eng.image"}], fresh, b)
+    assert b.default_center is None
 
 
 def test_zarr_chunks() -> None:

@@ -202,6 +202,13 @@ def test_projects(wb: Workbench, tmp_path: Path) -> None:
     write_files(tmp_path / "broken", files)
     listed = Workbench(tmp_path, MemorySource({})).list_projects()
     assert "must match the file name" in listed[0]["error"]
+    catalog = server.instructions(wb)
+    assert "Segment ids in mask layers are cell cell_id values" in catalog
+    assert (
+        '  - round_view(mouse, round, genes=[], preset="hcr.default" (hcr.default|hcr.pipeline))'
+        in catalog
+    )
+    assert "- broken: invalid (" in server.instructions(Workbench(tmp_path, MemorySource({})))
 
 
 def test_describe_dataset(wb: Workbench) -> None:

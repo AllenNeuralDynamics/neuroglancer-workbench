@@ -1,0 +1,9 @@
+id: hcr.overview
+kind: view
+extends: base.view
+description: >
+  Whole-round or region overviews. Raises Neuroglancer's chunk budgets so the level-2 cell mask
+  can cover a wide field of view without blinking (see docs/mask-display.md).
+settings:
+  gpu_memory_limit_gb: 2
+  system_memory_limit_gb: 4

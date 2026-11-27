@@ -25,7 +25,7 @@ DEFAULT_DEPTH_UM = 10.0
 DEFAULT_SIZE_UM = 50.0
 
 
-def _has_review_layer(steps: Any) -> bool:  # noqa: ANN401
+def has_review_layer(steps: Any) -> bool:  # noqa: ANN401
     """Whether recipe steps (at any depth) include a review layer.
 
     Parameters
@@ -39,9 +39,9 @@ def _has_review_layer(steps: Any) -> bool:  # noqa: ANN401
         True if a ``review_layer`` block is found.
     """
     if isinstance(steps, dict):
-        return steps.get("block") == "review_layer" or any(map(_has_review_layer, steps.values()))
+        return steps.get("block") == "review_layer" or any(map(has_review_layer, steps.values()))
     if isinstance(steps, list):
-        return any(map(_has_review_layer, steps))
+        return any(map(has_review_layer, steps))
     return False
 
 
@@ -111,7 +111,7 @@ class ReviewTools:
         """
         pack = self.pack(project)
         if recipe is None:
-            recipe = next((r.id for r in pack.recipes.values() if _has_review_layer(r.build)), None)
+            recipe = next((r.id for r in pack.recipes.values() if has_review_layer(r.build)), None)
             if recipe is None:
                 raise ReviewError(f"project '{project}' has no recipe with a review layer")
         view = self._render(project, recipe, params)
@@ -138,7 +138,8 @@ class ReviewTools:
         # Select the review layer so Ctrl+click draws with its tool straight away.
         view.state["selectedLayer"] = {"layer": review.layer, "visible": True}
         regions = review.regions(view.state)
-        if regions and "position" not in view.state:
+        if regions and view.default_camera:
+            # Resume where the reviewer left off rather than at the volume's centre.
             extra = len(view.state.get("dimensions", {})) - 3
             view.state["position"] = [*map(float, regions[-1].center), *([0.5] * extra)]
         with self._lock:

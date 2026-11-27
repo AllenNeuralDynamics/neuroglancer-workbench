@@ -19,6 +19,11 @@ _CHROME = {
     "show_axis_lines": "showAxisLines",
     "show_default_annotations": "showDefaultAnnotations",
 }
+# Neuroglancer's chunk-cache budgets (defaults: 1 GB GPU, 2 GB system), set in GB by view presets.
+_MEMORY = {
+    "gpu_memory_limit_gb": "gpuMemoryLimit",
+    "system_memory_limit_gb": "systemMemoryLimit",
+}
 
 
 def dimensions(axes: list[str]) -> dict[str, list[Any]]:
@@ -80,7 +85,11 @@ def _group(p: Panel, extra: int) -> dict[str, Any]:
         "layout": p.view.get("layout", "xy"),
     }
     if p.link.get("position") == "unlinked" and p.view.get("center"):
-        group["position"] = {"link": "unlinked", "value": _position(p.view["center"], extra)}
+        # Encoded as "relative": Neuroglancer overwrites the unlinked positions of all but the
+        # last panel with the global one while layers load (fresh links and live updates
+        # alike), while a relative link restores each panel's own value. Panels still pan
+        # independently.
+        group["position"] = {"link": "relative", "value": _position(p.view["center"], extra)}
     if p.link.get("zoom") == "unlinked" and p.view.get("zoom_um"):
         scale = p.view["zoom_um"] / PANEL_PIXELS
         group["crossSectionScale"] = {"link": "unlinked", "value": scale}
@@ -155,7 +164,7 @@ def assemble(b: Builder, axes: list[str]) -> dict[str, Any]:
     centred = [p.view for p in b.panels if p.view.get("center")]
     main = (centred[0] if centred else b.panels[0].view) if b.panels else b.view
     state: dict[str, Any] = {"dimensions": dims}
-    center = main.get("center") or _first_annotation(b.layers)
+    center = main.get("center") or _first_annotation(b.layers) or b.default_center
     if center:
         state["position"] = _position(center, extra)
     if main.get("zoom_um"):
@@ -166,6 +175,9 @@ def assemble(b: Builder, axes: list[str]) -> dict[str, Any]:
     for key, ng_key in _CHROME.items():
         if key in b.view:
             state[ng_key] = bool(b.view[key])
+    for key, ng_key in _MEMORY.items():
+        if b.view.get(key):
+            state[ng_key] = int(float(b.view[key]) * 1e9)
     return state
 
 

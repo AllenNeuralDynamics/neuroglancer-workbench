@@ -14,7 +14,7 @@ from neuroglancer_workbench.packs.models import GridRef
 from neuroglancer_workbench.packs.templates import render
 
 from . import zarr
-from .sources import DataSource, read_json
+from .sources import DataSource, SourceError, read_json
 
 
 class EngineError(Exception):
@@ -255,6 +255,33 @@ class RenderContext:
         return self.memo(
             ("vox", url, grid.level), lambda: zarr.voxel_size_um(self.source, url, grid.level)
         )
+
+    def grid_center_um(self, grid: GridRef) -> list[float]:
+        """Centre of another asset's volume, as ``[x, y, z]`` µm.
+
+        Parameters
+        ----------
+        grid : GridRef
+            Asset and level.
+
+        Returns
+        -------
+        list[float]
+            The midpoint of its bounds.
+
+        Raises
+        ------
+        SourceError
+            If the bounds can't be read or the volume lacks an x, y or z axis.
+        """
+        url = self.asset_url(grid.asset)
+        bounds = self.memo(
+            ("extent", url, grid.level), lambda: zarr.extent_um(self.source, url, grid.level)
+        )
+        missing = [a for a in ("x", "y", "z") if a not in bounds]
+        if missing:
+            raise SourceError(f"{url} has no {missing} axes")
+        return [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
 
     def asset_voxel_size(self, name: str) -> dict[str, float]:
         """Voxel size of an image or segmentation asset at its stored resolution.
