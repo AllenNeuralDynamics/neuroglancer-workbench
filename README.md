@@ -63,11 +63,16 @@ uv run ngw recipe render hcr_ctl round_view -p mouse=800792 -p round=R2 --offlin
   - On a remote machine, use `--bind 0.0.0.0 --port <p>` and forward the port.
 - **Expanding links:** `ngw link expand <link>` prints a compact summary of any link's state (layers, position,
   panels); `--json` prints the full state.
+- **Headless screenshots:** `ngw shot` renders a recipe or `--link` in headless Chrome (or `--browser msedge`) and
+  writes a PNG. It waits at most `--timeout` seconds for the data, then captures anyway and exits 4, so a slow or
+  hung view never blocks a script or agent. It needs `pip install playwright` (the dev group has it) and an
+  installed Chrome or Edge; no browser download.
 
 ```bash
 uv sync --extra live --extra s3
 uv run ngw view hcr_ctl cell_passport -p mouse=800792 -p cell_id=59012 -p rounds=R1,R2 --open
 uv run ngw view --link "https://neuroglancer-demo.appspot.com/#!s3://aind-open-data/<asset>/fused_ng.json"
+uv run ngw shot hcr_ctl cell_query -p mouse=800792 -p round=R5 -p "where=Sst >= 5" -p color_by=Vip --out sst.png --timeout 60
 NGW_LINK_STORE=s3://aind-scratch-data/neuroglancer-workbench/ uv run ngw recipe render hcr_ctl cell -p mouse=800792 -p cell_id=4 -p round=R2 --share
 ```
 

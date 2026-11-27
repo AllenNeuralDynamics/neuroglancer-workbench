@@ -79,6 +79,22 @@ on anything new.
   - Read from a local copy of the asset (the shared cache's `data-assets/` folder, or `/data` in a capsule).
     Downloading through the Code Ocean API is not wired up yet.
 
+## Per-cell table (`cells`, `cell_query` recipe)
+
+- **What:** a derived table, one row per cell of a round. Built by `PIVOT` of `unmixed_cell_by_gene.csv` (one
+  spot-count column per gene of that round, e.g. R5: `Cck, Npy, Pvalb, Sst, Vip`; R1 has only `GFP, Slc17a7`),
+  plus the first `z, y, x, volume`, left-joined to the classifier's `class` and `p_*`.
+  - Cells without classifier rows have a blank `class` (grey when coloured).
+  - Cells with no spots in a round aren't in that round's table.
+- **Cost:** about 1.6 s to build for R1 (257 MB CSV), then cached as Parquet per round.
+- **Checked renders (2026-11-26):**
+  - R1 `GFP >= 3` coloured by class: 69,740 masks in 4.6 s.
+  - R5 `Sst >= 5, class = good` coloured by Vip: 14,195 masks and a 5,000-point sample.
+  - Masks and sampled points share one colour range (Vip 1–129 for R5 `Sst >= 5`).
+- **Rendering:** masks use level 2 (whole-volume overview). Points draw per-point colours through an `rgb`
+  annotation property. Marker sizes in the shader must be float literals (`8.0`); an int fails to compile, and
+  Neuroglancer silently falls back to the default yellow.
+
 ## Round-to-round registration
 
 - **Capsule:** "HCR R2R bigstream kickoff" (Code Ocean slug 4679548), linked to the

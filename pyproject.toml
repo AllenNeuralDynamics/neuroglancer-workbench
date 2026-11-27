@@ -54,6 +54,7 @@ dev = [
     "neuroglancer>=2.40",
     "boto3>=1.34",
     "mcp>=2.0,<3",
+    "playwright>=1.48",
 ]
 docs = [
     "Sphinx>=9.1.0,<10.0.0",

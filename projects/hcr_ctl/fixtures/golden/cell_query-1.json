@@ -1,0 +1,124 @@
+{
+ "state": {
+  "dimensions": {
+   "c": [
+    1,
+    ""
+   ],
+   "t": [
+    0.001,
+    "s"
+   ],
+   "x": [
+    1e-06,
+    "m"
+   ],
+   "y": [
+    1e-06,
+    "m"
+   ],
+   "z": [
+    1e-06,
+    "m"
+   ]
+  },
+  "gpuMemoryLimit": 2000000000,
+  "layers": [
+   {
+    "blend": "additive",
+    "name": "R2 Rn28s (405)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       900
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_405.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "hideSegmentZero": true,
+    "name": "R2 selected cells",
+    "notSelectedAlpha": 0.0,
+    "segmentColors": {
+     "4": "#440154"
+    },
+    "segments": [
+     "4"
+    ],
+    "selectedAlpha": 0.45,
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+    "type": "segmentation",
+    "visible": true
+   },
+   {
+    "annotationColor": "#ffd400",
+    "annotationProperties": [
+     {
+      "id": "cell_id",
+      "type": "float32"
+     },
+     {
+      "id": "color",
+      "type": "rgb"
+     }
+    ],
+    "annotations": [
+     {
+      "id": "0",
+      "point": [
+       283.4067778651966,
+       189.795546438906,
+       124.5
+      ],
+      "props": [
+       4.0,
+       "#440154"
+      ],
+      "type": "point"
+     }
+    ],
+    "name": "R2 selected points",
+    "shader": "void main() {\n  setColor(prop_color());\n  setPointMarkerSize(8.0);\n}",
+    "source": {
+     "transform": {
+      "outputDimensions": {
+       "x": [
+        1e-06,
+        "m"
+       ],
+       "y": [
+        1e-06,
+        "m"
+       ],
+       "z": [
+        1e-06,
+        "m"
+       ]
+      }
+     },
+     "url": "local://annotations"
+    },
+    "type": "annotation"
+   }
+  ],
+  "layout": "xy",
+  "position": [
+   1133.9946948302613,
+   1135.5875560979862,
+   602.5,
+   0.5,
+   0.5
+  ],
+  "showAxisLines": false,
+  "showDefaultAnnotations": false,
+  "showScaleBar": true,
+  "systemMemoryLimit": 4000000000
+ },
+ "warnings": []
+}

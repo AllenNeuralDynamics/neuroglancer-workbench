@@ -74,7 +74,7 @@
      }
     ],
     "name": "R1 cells",
-    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6);\n}",
+    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6.0);\n}",
     "source": {
      "transform": {
       "outputDimensions": {
@@ -131,7 +131,7 @@
      }
     ],
     "name": "R2 cells",
-    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6);\n}",
+    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6.0);\n}",
     "source": {
      "transform": {
       "outputDimensions": {

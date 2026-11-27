@@ -167,6 +167,30 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
         lambda f: _set(f, f"{R}|examples", [{"dataset": "d", "round": "R1", "preset": "x"}]),
         "is not one of the choices",
     ),
+    (
+        lambda f: _set(f, f"{P}|tables.d", {"sql": "SELECT 1"}),
+        "tables.d.sql: refers to no other table",
+    ),
+    (lambda f: _set(f, f"{P}|tables.d", {"columns": ["a"]}), "give a path or sql"),
+    (
+        lambda f: _set(f, f"{P}|transforms.d", {"kind": "affine", "reference": "img"}),
+        "give a path, or mark the input",
+    ),
+    (lambda f: _set(f, f"{P}|tables.d", {"sql": "SELECT * FROM cells", "path": "x"}), "not both"),
+    (
+        lambda f: f[P]["tables"].update({
+            "d": {"sql": "SELECT * FROM cells"},
+            "e": {"sql": "SELECT * FROM d"},
+        }),
+        "refers to derived table(s) ['d']",
+    ),
+    (
+        lambda f: (
+            _set(f, f"{P}|tables.d", {"sql": "SELECT * FROM groups"}),
+            f[R]["build"].append({"block": "annotations_from_table", "table": "d", "name": "g"}),
+        ),
+        "uses pending tables.d",
+    ),
 ]
 
 
@@ -246,6 +270,7 @@ def test_hcr_ctl_pack() -> None:
         "cell_passport",
         "cell_annotations",
         "roi_classes",
+        "cell_query",
     }
     assert pack.project.assets["mask_l2"].grid.level == 2
     assert pack.resolve_preset("hcr.default")["colors"]["488"] == "#2E8B57"

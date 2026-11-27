@@ -257,7 +257,11 @@ class TableSpec(_Locatable):
     Attributes
     ----------
     format : str
-        File format of the table.
+        File format of the table (ignored for ``sql`` tables).
+    sql : str or None
+        Derive the table from other tables with a DuckDB query instead of reading a file,
+        e.g. one row per cell with a spot-count column per gene. Other tables are referenced
+        by name; the result is cached as Parquet.
     columns : list[str]
         Columns the pack relies on; checked against the real table by the data-contract tier.
     computed : dict[str, str]
@@ -267,10 +271,33 @@ class TableSpec(_Locatable):
         Units and grid of the table's coordinate columns.
     """
 
-    format: Literal["parquet", "csv"]
+    format: Literal["parquet", "csv"] = "parquet"
+    sql: str | None = None
     columns: list[str] = []
     computed: dict[str, str] = {}
     coordinates: TableCoordinates | None = None
+
+    @model_validator(mode="after")
+    def _path_unless_pending(self) -> TableSpec:
+        """Require exactly one of ``path`` and ``sql``, unless the table is pending.
+
+        Returns
+        -------
+        TableSpec
+            The validated model.
+
+        Raises
+        ------
+        ValueError
+            If neither or both are given.
+        """
+        if self.pending:
+            return self
+        if not self.path and not self.sql:
+            raise ValueError("give a path or sql, or mark the table 'pending: true'")
+        if self.path and self.sql:
+            raise ValueError("give a path or sql, not both")
+        return self
 
     @field_validator("computed")
     @classmethod

@@ -275,6 +275,10 @@ def test_run_recipe_and_view(wb: Workbench) -> None:
     assert wb._viewer.state["layers"][-1]["segments"] == ["99"]  # and the user's view is untouched
     with pytest.raises(WorkbenchError, match="missing required parameter"):
         wb.run_recipe("hcr_ctl", "cell", {"mouse": "800792"})
+    query = {"mouse": "800792", "where": ["Slc17a7 >= 20"], "color_by": "volume"}
+    out = wb.run_recipe("hcr_ctl", "cell_query", query, show=False)
+    assert out["notes"] == ["R1 selected cells: coloured by volume, viridis from 61077.8 to 610735"]
+    assert "notes" not in wb.run_recipe("hcr_ctl", "cell", CELL, show=False)
 
 
 def test_undo_share_and_screenshot(wb: Workbench) -> None:

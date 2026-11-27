@@ -37,6 +37,8 @@ class View:
         Review layers in the view (``layer``, ``schema``, ``variables``).
     default_camera : bool
         No block set the camera: the position is the volume's centre, or absent.
+    notes : list[str]
+        Things the user should know to read the view, such as colour legends.
     """
 
     state: dict[str, Any]
@@ -45,6 +47,7 @@ class View:
     ran_with: dict[str, Any] = field(default_factory=dict)
     reviews: list[dict[str, Any]] = field(default_factory=list)
     default_camera: bool = False
+    notes: list[str] = field(default_factory=list)
 
 
 def _scalar(kind: str, value: Any, name: str) -> Any:  # noqa: ANN401
@@ -225,4 +228,5 @@ def render_recipe(
         ran_with,
         builder.reviews,
         default_camera,
+        ctx.notes,
     )

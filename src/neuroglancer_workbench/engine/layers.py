@@ -8,7 +8,7 @@ from typing import Any
 
 from neuroglancer_workbench.packs.models import GridRef
 
-from . import zarr
+from . import colors, tables, zarr
 from .context import EngineError, RenderContext
 from .sources import SourceError
 
@@ -19,7 +19,10 @@ IMAGE_SHADER = (
     "#uicontrol invlerp normalized\n"
     "void main() {{\n  emitRGB(color * normalized());\n}}"
 )
-POINT_SHADER = "void main() {{\n  setColor(defaultColor());\n  setPointMarkerSize({size:g});\n}}"
+# Marker sizes need a float literal: GLSL ES won't convert an int, the shader then fails and
+# Neuroglancer silently falls back to its default (one colour, default size).
+POINT_SHADER = "void main() {{\n  setColor(defaultColor());\n  setPointMarkerSize({size:.1f});\n}}"
+COLOR_SHADER = "void main() {{\n  setColor(prop_color());\n  setPointMarkerSize({size:.1f});\n}}"
 TOOLS = {
     "point": "annotatePoint",
     "box": "annotateBoundingBox",
@@ -119,8 +122,130 @@ def run_steps(
         Panel the steps belong to.
     """
     for step in steps:
-        args = {k: v for k, v in step.items() if k != "block"}
+        args = {k: v for k, v in step.items() if k not in ("block", "when")}
+        if "when" in step and not _truthy(ctx.render(step["when"])):
+            continue
         RENDERERS[step["block"]](args, ctx, builder, panel)
+
+
+def _truthy(value: Any) -> bool:  # noqa: ANN401
+    """Read a rendered ``when`` value: false, "false", "no", "0", "" and empty lists are false.
+
+    Parameters
+    ----------
+    value : Any
+        Rendered value.
+
+    Returns
+    -------
+    bool
+        Whether the step runs.
+    """
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "false", "no", "0", "none")
+    return bool(value)
+
+
+def _column(ctx: RenderContext, table: str, name: str) -> str:
+    """Resolve a column of a table, case-insensitively, listing the columns if missing.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context.
+    table : str
+        Table name.
+    name : str
+        Column as written.
+
+    Returns
+    -------
+    str
+        The table's spelling.
+
+    Raises
+    ------
+    EngineError
+        If the table has no such column.
+    """
+    try:
+        return tables.resolve(name, ctx.table_columns(table))
+    except ValueError as err:
+        raise EngineError(f"table '{table}': {err}") from None
+
+
+def _conditions(ctx: RenderContext, args: dict[str, Any]) -> list[str]:
+    """Render a block's ``where`` conditions.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context.
+    args : dict
+        Block arguments.
+
+    Returns
+    -------
+    list[str]
+        Conditions such as ``"Sst >= 5"``.
+    """
+    where = ctx.render(args.get("where") or [])
+    return [str(w) for w in (where if isinstance(where, list) else [where]) if str(w).strip()]
+
+
+def _colorize(
+    ctx: RenderContext,
+    values: list[str],
+    args: dict[str, Any],
+    settings: dict[str, Any],
+    label: str,
+    population: list[str] | None = None,
+) -> list[str]:
+    """Colour values by ``color_by``: a colour map for numbers, named colours for categories.
+
+    Parameters
+    ----------
+    ctx : RenderContext
+        Current context (gets a legend note).
+    values : list[str]
+        The column's values, as text.
+    args : dict
+        Block arguments: ``color_by``, ``colormap``, ``color_range``.
+    settings : dict
+        Preset settings; ``colors`` names category colours.
+    label : str
+        Layer name, for the note.
+    population : list[str] or None
+        Values that set the automatic colour range, when ``values`` is only a sample of them
+        (so sampled points match masks drawn from all rows).
+
+    Returns
+    -------
+    list[str]
+        One hex colour per value.
+
+    Raises
+    ------
+    EngineError
+        For an unknown colour map.
+    """
+    column = ctx.render(args["color_by"])
+    if colors.is_numeric(values):
+        cmap = str(ctx.render(args.get("colormap") or "viridis"))
+        given = ctx.render(args.get("color_range"))
+        auto = colors.numeric_range(population if population is not None else values)
+        rng = [float(v) for v in given] if given else auto or [0.0, 1.0]
+        try:
+            out = colors.numeric_colors(values, cmap, rng)
+        except ValueError as err:
+            raise EngineError(str(err)) from None
+        ctx.note(f"{label}: coloured by {column}, {cmap} from {rng[0]:g} to {rng[1]:g}")
+        return out
+    mapping = colors.category_colors(values, settings.get("colors"))
+    shown = ", ".join(f"{k or '(blank)'} {v}" for k, v in list(mapping.items())[:12])
+    more = f" and {len(mapping) - 12} more" if len(mapping) > 12 else ""
+    ctx.note(f"{label}: coloured by {column}: {shown}{more}")
+    return [mapping[v] for v in values]
 
 
 def bare_array_transform(axes: list[str], voxel: dict[str, float]) -> dict[str, Any]:
@@ -374,11 +499,25 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
         selected = []
     segments = [str(s) for s in (selected if isinstance(selected, list) else [selected])]
     name = str(c.render(args.get("name") or settings.get("name") or args["asset"]))
+    segment_colors: dict[str, str] = {}
     if args.get("select_table"):
+        table = args["select_table"]
         where = c.render(args.get("select_where") or {})
-        found = c.table_values(args["select_table"], c.render(args["select_column"]), where)
+        conditions = _conditions(c, args)
+        id_column = str(c.render(args["select_column"]))
+        color_by = c.render(args.get("color_by") or "")
+        if color_by:
+            fields = [_column(c, table, id_column), _column(c, table, str(color_by))]
+            rows = c.table_rows(table, where, conditions, fields)
+            first = dict(reversed([(r[fields[0]], r[fields[1]]) for r in rows]))
+            found = list(dict.fromkeys(r[fields[0]] for r in rows))
+            values = [first[i] for i in found]
+            segment_colors = dict(zip(found, _colorize(c, values, args, settings, name)))
+        else:
+            found = c.table_values(table, id_column, where, conditions)
         if not found:
-            c.warn(f"{name}: no rows of table '{args['select_table']}' match {where}")
+            criteria = {**where, **({"where": conditions} if conditions else {})}
+            c.warn(f"{name}: no rows of table '{table}' match {criteria}")
         segments = list(dict.fromkeys([*segments, *found]))
     layer = {
         "type": "segmentation",
@@ -394,6 +533,8 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
     color = c.render(args.get("color")) or settings.get("colors", {}).get(str(key))
     if color:
         layer["segmentDefaultColor"] = color
+    if segment_colors:
+        layer["segmentColors"] = segment_colors
     b.add(layer, panel)
 
 
@@ -571,8 +712,17 @@ def annotations_from_table(
     """
     settings = ctx.pack.resolve_preset(ctx.render(args.get("preset", "base.annotation_points")))
     table = args["table"]
+    name = str(ctx.render(args["name"]))
     filters = ctx.render(args.get("filter") or {})
-    rows = ctx.table_rows(table, filters)
+    conditions = _conditions(ctx, args)
+    limit = ctx.render(args.get("limit"))
+    limit = int(limit) if limit not in (None, "") else None
+    if conditions or limit is not None:
+        rows = ctx.table_rows(
+            table, filters, conditions, limit=None if limit is None else limit + 1
+        )
+    else:
+        rows = ctx.table_rows(table, filters)
     for column, wanted in filters.items():
         # Against this column's filter alone, so another column's miss isn't blamed on it.
         found = {row.get(column) for row in ctx.table_rows(table, {column: wanted})}
@@ -580,7 +730,7 @@ def annotations_from_table(
             v for v in (wanted if isinstance(wanted, list) else [wanted]) if str(v) not in found
         ]
         if missing:
-            ctx.warn(f"{ctx.render(args['name'])}: {column} {missing} not in table '{table}'")
+            ctx.warn(f"{name}: {column} {missing} not in table '{table}'")
     unique = ctx.render(args.get("unique_by") or [])
     if unique:
         seen, kept = set(), []
@@ -590,34 +740,54 @@ def annotations_from_table(
                 seen.add(key)
                 kept.append(row)
         rows = kept
+    sampled = limit is not None and len(rows) > limit
+    if sampled:
+        rows = rows[:limit]
+        ctx.note(f"{name}: showing a fixed sample of {limit} points; raise the limit for more")
+    if conditions and not rows:
+        ctx.warn(f"{name}: no rows of table '{table}' match {conditions}")
     columns = ctx.render(args["centroid"])
     axes = ctx.render(args.get("centroid_axes", ["z", "y", "x"]))
     props = ctx.render(args.get("properties") or [])
-    if args.get("color_by"):
-        ctx.warn("color_by is not implemented yet; using a single colour")
+    color_by = ctx.render(args.get("color_by") or "")
+    point_colors: list[str] = []
+    if color_by:
+        column = _column(ctx, table, str(color_by))
+        population = None
+        if sampled:
+            every = ctx.table_rows(table, filters, conditions, fields=[column])
+            population = [r.get(column, "") for r in every]
+        values = [r.get(column, "") for r in rows]
+        point_colors = _colorize(ctx, values, args, settings, name, population)
     annotations = []
     for i, row in enumerate(rows):
         point = ctx.table_point_um(table, row, columns, axes)
         try:
-            values = [float(row[p]) for p in props]
+            values: list[Any] = [float(row[p]) for p in props]
         except ValueError as err:
             raise EngineError(f"table '{table}': property columns must be numeric ({err})") from err
+        if point_colors:
+            values.append(point_colors[i])
         annotations.append({
             "type": "point",
             "id": "-".join(row[c] for c in unique) if unique else str(i),
             "point": [point["x"], point["y"], point["z"]],
             "props": values,
         })
+    size = float(settings.get("point_size", 6))
+    properties = [{"id": p, "type": "float32"} for p in props]
+    if point_colors:
+        properties.append({"id": "color", "type": "rgb"})
     layer = {
         "type": "annotation",
-        "name": str(ctx.render(args["name"])),
+        "name": name,
         "source": {
             "url": "local://annotations",
             "transform": {"outputDimensions": ANNOTATION_DIMS},
         },
         "annotationColor": ctx.render(args.get("color") or settings.get("color", "#ffd400")),
-        "shader": POINT_SHADER.format(size=float(settings.get("point_size", 6))),
-        "annotationProperties": [{"id": p, "type": "float32"} for p in props],
+        "shader": (COLOR_SHADER if point_colors else POINT_SHADER).format(size=size),
+        "annotationProperties": properties,
         "annotations": annotations,
     }
     b.add(layer, panel)

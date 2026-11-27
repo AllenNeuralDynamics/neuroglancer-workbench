@@ -11,6 +11,7 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 from neuroglancer_workbench.engine import (
     DirSource,
@@ -506,6 +507,69 @@ def _wait_forever() -> None:
         pass
 
 
+def _view_state(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]] | int:
+    """Get the state named by CLI arguments: a recipe (PACK RECIPE -p ...) or ``--link``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``view`` or ``shot`` arguments.
+
+    Returns
+    -------
+    tuple or int
+        ``(state, warnings)``, or an exit code after printing the error.
+    """
+    if args.link:
+        try:
+            state, _ = expand_link(args.link, HttpSource(default_cache_dir()))
+        except LinkError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        return state, []
+    if args.pack and args.recipe:
+        view = _render_view(args)
+        if isinstance(view, int):
+            return view
+        return view.state, view.warnings
+    print("error: give PACK RECIPE, or --link URL", file=sys.stderr)
+    return 2
+
+
+def _shot(args: argparse.Namespace) -> int:
+    """Screenshot a recipe or link in headless Chrome, giving up after a timeout.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``shot`` arguments.
+
+    Returns
+    -------
+    int
+        0 when the view loaded, 4 when it timed out (the screenshot is still written),
+        1 or 2 on failure.
+    """
+    from neuroglancer_workbench.viewers.headless import capture_isolated  # noqa: PLC0415
+
+    got = _view_state(args)
+    if isinstance(got, int):
+        return got
+    state, warnings = got
+    width, height = (int(v) for v in args.size.lower().split("x"))
+    try:
+        viewer = LiveViewer(DEFAULT_BIND, 0)
+        viewer.show(state)
+        info = capture_isolated(
+            viewer.url, Path(args.out), (width, height), args.timeout, channel=args.browser
+        )
+    except ViewerError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(json.dumps({**info, "warnings": warnings}, indent=1))
+    return 0 if info["ready"] else 4
+
+
 def _view(args: argparse.Namespace) -> int:
     """Serve a recipe (or an existing link) in a live viewer until Ctrl+C.
 
@@ -519,21 +583,10 @@ def _view(args: argparse.Namespace) -> int:
     int
         0 on success, 1 or 2 on failure.
     """
-    if args.link:
-        try:
-            state, _ = expand_link(args.link, HttpSource(default_cache_dir()))
-        except LinkError as err:
-            print(f"error: {err}", file=sys.stderr)
-            return 1
-        warnings: list[str] = []
-    elif args.pack and args.recipe:
-        view = _render_view(args)
-        if isinstance(view, int):
-            return view
-        state, warnings = view.state, view.warnings
-    else:
-        print("error: give PACK RECIPE, or --link URL", file=sys.stderr)
-        return 2
+    got = _view_state(args)
+    if isinstance(got, int):
+        return got
+    state, warnings = got
     try:
         viewer = LiveViewer(args.bind, args.port)
     except ViewerError as err:
@@ -649,6 +702,21 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--port", type=int, default=0, help="port (default: any free port)")
     view.add_argument("--open", action="store_true", help="open the viewer in a browser")
     view.set_defaults(func=_view)
+
+    shot = groups.add_parser(
+        "shot", help="screenshot a recipe or a link in headless Chrome (time-limited)"
+    )
+    _recipe_args(shot, required=False)
+    shot.add_argument("--link", help="screenshot an existing Neuroglancer link instead")
+    shot.add_argument("--out", default="shot.png", help="PNG to write")
+    shot.add_argument("--size", default="1200x800", help="window size, WIDTHxHEIGHT")
+    shot.add_argument(
+        "--timeout", type=float, default=90.0, help="seconds to wait for the data to load"
+    )
+    shot.add_argument(
+        "--browser", default="chrome", choices=["chrome", "msedge"], help="installed browser"
+    )
+    shot.set_defaults(func=_shot)
 
     mcp = groups.add_parser("mcp", help="run the MCP server (stdio) for coding agents")
     mcp.add_argument(
