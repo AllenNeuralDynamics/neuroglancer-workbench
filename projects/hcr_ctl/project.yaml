@@ -87,6 +87,21 @@ tables:
       Per-round cell-by-gene table, one row per (cell, gene). z/y/x are the cell centroid in
       this round's level-0 voxels (verified against the masks). Ignore the *_centroid columns:
       they do not index the masks. Cells without spots in a round are absent.
+  cells:
+    sql: >-
+      WITH spots AS (PIVOT cell_centroids ON gene USING first(spot_count) GROUP BY cell_id),
+      pos AS (SELECT cell_id, first(z) AS z, first(y) AS y, first(x) AS x, first(volume) AS volume
+              FROM cell_centroids GROUP BY cell_id)
+      SELECT pos.*, spots.* EXCLUDE (cell_id),
+             q.class, q.p_good, q.p_bad_ok, q.p_bad, q.p_merged
+      FROM pos JOIN spots USING (cell_id) LEFT JOIN roi_quality q ON q.hcr_id = pos.cell_id
+    coordinates:
+      units: voxel
+      grid: {asset: fused_channel, level: 0}
+    description: >
+      One row per cell of the round: cell_id, its centroid (z, y, x, level-0 voxels) and volume,
+      a spot-count column per gene of the round (e.g. Sst, Vip), and the ROI classifier's class
+      and probabilities (R1-based, so the same in every round). Derived with DuckDB and cached.
   roi_quality:
     path: "co-asset://{derived_assets.roi_classifier_3d}/{mouse}_roi_quality_proba.parquet"
     format: parquet

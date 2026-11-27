@@ -2,6 +2,7 @@
 
 Rendering is implemented per block in ``neuroglancer_workbench.engine``; this registry is
 what tier-1 validation checks recipes against, so the two must stay in sync (a test checks).
+Every block also accepts ``when``: a template; the step is skipped when it renders false.
 """
 
 from __future__ import annotations
@@ -76,6 +77,10 @@ BLOCKS: dict[str, BlockSpec] = {
             "select_table",
             "select_column",
             "select_where",
+            "where",
+            "color_by",
+            "colormap",
+            "color_range",
             "color",
             "color_key",
             "preset",
@@ -94,16 +99,22 @@ BLOCKS: dict[str, BlockSpec] = {
             "select_table": frozenset({"select_column"}),
             "select_column": frozenset({"select_table"}),
             "select_where": frozenset({"select_table"}),
+            "where": frozenset({"select_table"}),
+            "color_by": frozenset({"select_table"}),
         },
     ),
     "annotations_from_table": BlockSpec(
         required=frozenset({"table", "name", "centroid"}),
         optional=frozenset({
             "filter",
+            "where",
+            "limit",
             "unique_by",
             "centroid_axes",
             "color",
             "color_by",
+            "colormap",
+            "color_range",
             "properties",
             "preset",
         }),

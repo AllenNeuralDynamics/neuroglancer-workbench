@@ -23,6 +23,7 @@ from neuroglancer_workbench.viewers import (
     S3LinkStore,
     ViewerError,
     expand_link,
+    headless,
     share_link,
     store_from_env,
     summarize,
@@ -494,3 +495,287 @@ def test_live_viewer_edit_keys_and_status(live: LiveViewer) -> None:
     before = live._viewer.config_state.state.source_generations.get(NUDGE_KEY, 0)
     live._nudge()
     assert live._viewer.config_state.state.source_generations[NUDGE_KEY] == before + 1
+
+
+# --- headless screenshots ------------------------------------------------------------------
+
+
+class FakePage:
+    """A browser page whose viewer reports the given states, then the last one forever."""
+
+    def __init__(self, infos: list[dict[str, Any] | None], pause: float = 0.0) -> None:
+        """Store the states to report."""
+        self.infos = infos
+        self.pause = pause
+        self.waits: list[float] = []
+
+    def set_default_timeout(self, ms: float) -> None:
+        """Accept a timeout."""
+
+    def goto(self, url: str) -> None:
+        """Accept a URL."""
+
+    def evaluate(self, _: str) -> dict[str, Any] | None:
+        """Report the next state.
+
+        Returns
+        -------
+        dict or None
+            Viewer info.
+        """
+        return self.infos.pop(0) if len(self.infos) > 1 else self.infos[0]
+
+    def wait_for_timeout(self, ms: float) -> None:
+        """Record a wait."""
+        self.waits.append(ms)
+        time.sleep(self.pause)
+
+    def screenshot(self, path: str, timeout: float) -> None:  # noqa: ARG002
+        """Write a stand-in PNG."""
+        Path(path).write_bytes(b"png")
+
+
+def fake_launch(page: FakePage, closed: list[str]) -> Any:  # noqa: ANN401
+    """Build a launcher handing out one page and recording shutdown.
+
+    Parameters
+    ----------
+    page : FakePage
+        The page.
+    closed : list[str]
+        Gets "browser" and "driver" as they stop.
+
+    Returns
+    -------
+    Any
+        A ``launch(channel)`` function.
+    """
+    browser = SimpleNamespace(
+        new_page=lambda viewport: page, close=lambda: closed.append("browser")
+    )
+    driver = SimpleNamespace(stop=lambda: closed.append("driver"))
+    return lambda channel: (driver, browser)
+
+
+def test_capture_waits_for_ready(tmp_path: Path) -> None:
+    """A view is captured once ready; a slow one when time is up; a blank page is an error."""
+    layers = [{"name": "a", "visible": True}]
+    closed: list[str] = []
+    page = FakePage([None, {"ready": False, "layers": []}, {"ready": True, "layers": layers}])
+    info = headless.capture("u", tmp_path / "s" / "a.png", launch=fake_launch(page, closed))
+    assert (info["ready"], info["layers"], page.waits) == (True, layers, [500, 500, 1000])
+    assert (tmp_path / "s" / "a.png").read_bytes() == b"png"
+    assert closed == ["browser", "driver"]
+    slow = FakePage([{"ready": False, "layers": []}], pause=0.02)
+    info = headless.capture("u", tmp_path / "b.png", timeout=0.05, launch=fake_launch(slow, []))
+    assert info["ready"] is False
+    with pytest.raises(ViewerError, match="no Neuroglancer viewer"):
+        headless.capture("u", tmp_path / "c.png", timeout=0, launch=fake_launch(page, closed))
+    assert closed[-2:] == ["browser", "driver"]
+
+
+def test_launch_reports_missing_or_broken_browsers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Missing Playwright and a browser that won't start are explained."""
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    with pytest.raises(ViewerError, match="pip install playwright"):
+        headless._launch("chrome")
+    stopped: list[bool] = []
+
+    def launch(channel: str, headless: bool, args: list[str]) -> str:
+        """Start a browser, except Edge.
+
+        Parameters
+        ----------
+        channel : str
+            Browser.
+        headless : bool
+            Headless flag.
+        args : list[str]
+            Browser arguments.
+
+        Returns
+        -------
+        str
+            A stand-in browser.
+
+        Raises
+        ------
+        RuntimeError
+            For Edge.
+        """
+        assert headless and args == headless_args
+        if channel == "msedge":
+            raise RuntimeError("not installed")
+        return "browser"
+
+    headless_args = headless.CHROME_ARGS
+    driver = SimpleNamespace(
+        chromium=SimpleNamespace(launch=launch), stop=lambda: stopped.append(True)
+    )
+    fake = SimpleNamespace(sync_playwright=lambda: SimpleNamespace(start=lambda: driver))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake)
+    assert headless._launch("chrome") == (driver, "browser")
+    with pytest.raises(ViewerError, match="can't start headless msedge: not installed"):
+        headless._launch("msedge")
+    assert stopped == [True]
+
+
+def test_capture_isolated(tmp_path: Path) -> None:
+    """The capture runs in a child process; failures and overruns become errors."""
+    calls: list[list[str]] = []
+
+    def run(cmd: list[str], **kw: Any) -> SimpleNamespace:  # noqa: ANN401
+        """Pretend to run the child.
+
+        Parameters
+        ----------
+        cmd : list[str]
+            Command.
+        **kw : Any
+            ``subprocess.run`` options.
+
+        Returns
+        -------
+        SimpleNamespace
+            Result.
+
+        Raises
+        ------
+        subprocess.TimeoutExpired
+            For the URL "hang".
+        """
+        calls.append(cmd)
+        url = cmd[3]
+        if url == "hang":
+            raise headless.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        if url == "fail":
+            return SimpleNamespace(returncode=1, stderr="trace\nerror: boom\n", stdout="")
+        if url == "silent":
+            return SimpleNamespace(returncode=3, stderr="", stdout="")
+        return SimpleNamespace(returncode=0, stdout='{"ready": true}', stderr="")
+
+    out = tmp_path / "a.png"
+    assert headless.capture_isolated("ok", out, (10, 20), 5, run=run) == {"ready": True}
+    assert calls[0][-3:] == ["10x20", "5", "chrome"]
+    with pytest.raises(ViewerError, match="killed after 65 s"):
+        headless.capture_isolated("hang", out, timeout=5, run=run)
+    with pytest.raises(ViewerError, match="error: boom"):
+        headless.capture_isolated("fail", out, run=run)
+    with pytest.raises(ViewerError, match=r"failed \(3\)"):
+        headless.capture_isolated("silent", out, run=run)
+
+
+def test_headless_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The child process prints the capture as JSON, or the error."""
+    seen: list[tuple[Any, ...]] = []
+
+    def capture(url: str, out: Path, size: tuple[int, int], timeout: float, channel: str) -> dict:
+        """Record the call.
+
+        Parameters
+        ----------
+        url : str
+            URL.
+        out : Path
+            PNG.
+        size : tuple[int, int]
+            Window.
+        timeout : float
+            Seconds.
+        channel : str
+            Browser.
+
+        Returns
+        -------
+        dict
+            Info.
+
+        Raises
+        ------
+        ViewerError
+            For the URL "bad".
+        """
+        if url == "bad":
+            raise ViewerError("nothing there")
+        seen.append((url, out, size, timeout, channel))
+        return {"ready": True}
+
+    monkeypatch.setattr(headless, "capture", capture)
+    png = str(tmp_path / "a.png")
+    assert headless.main(["u", png, "30x40", "7", "msedge"]) == 0
+    assert seen == [("u", Path(png), (30, 40), 7.0, "msedge")]
+    assert json.loads(capsys.readouterr().out) == {"ready": True}
+    assert headless.main(["bad", png, "30x40", "7", "chrome"]) == 1
+    assert "error: nothing there" in capsys.readouterr().err
+
+
+def test_cli_shot(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """``ngw shot`` serves the view, captures it headless and reports timeouts and failures."""
+    shown: list[dict[str, Any]] = []
+    results: list[dict[str, Any] | Exception] = [
+        {"ready": True},
+        {"ready": False},
+        ViewerError("browser gone"),
+    ]
+
+    class FakeViewer:
+        """Stands in for the live viewer."""
+
+        url = "http://127.0.0.1:1/v/x/"
+
+        def __init__(self, bind: str, port: int) -> None:
+            """Accept serving options."""
+
+        def show(self, state: dict[str, Any]) -> None:
+            """Record the state.
+
+            Parameters
+            ----------
+            state : dict
+                State shown.
+            """
+            shown.append(state)
+
+    def capture(url: str, out: Path, size: tuple[int, int], timeout: float, channel: str) -> dict:
+        """Return the next result.
+
+        Parameters
+        ----------
+        url : str
+            URL.
+        out : Path
+            PNG.
+        size : tuple[int, int]
+            Window.
+        timeout : float
+            Seconds.
+        channel : str
+            Browser.
+
+        Returns
+        -------
+        dict
+            Info; raises the next result instead when it's an error.
+        """
+        assert (url, size, timeout, channel) == (FakeViewer.url, (300, 200), 9.0, "msedge")
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(cli, "LiveViewer", FakeViewer)
+    monkeypatch.setattr(headless, "capture_isolated", capture)
+    link = "https://ng/#!" + quote(json.dumps({"layers": []}))
+    args = ["shot", "--link", link, "--out", str(tmp_path / "a.png")]
+    args += ["--size", "300X200", "--timeout", "9", "--browser", "msedge"]
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out) == {"ready": True, "warnings": []}
+    assert shown == [{"layers": []}]
+    assert main(args) == 4
+    assert main(args) == 1
+    assert "browser gone" in capsys.readouterr().err
+    assert main(["shot"]) == 2

@@ -13,7 +13,15 @@ import numcodecs
 import numpy as np
 import pytest
 
-from neuroglancer_workbench.engine import EngineError, discovery, render_recipe, sources, zarr
+from neuroglancer_workbench.engine import (
+    EngineError,
+    colors,
+    discovery,
+    render_recipe,
+    sources,
+    tables,
+    zarr,
+)
 from neuroglancer_workbench.engine.context import RenderContext, _Namespace
 from neuroglancer_workbench.engine.layers import Builder, Panel, run_steps
 from neuroglancer_workbench.engine.render import coerce_params
@@ -275,6 +283,12 @@ def eng_pack_files() -> dict[str, Any]:
                 },
                 "gone": {"path": "{root}/gone.parquet", "format": "parquet"},
                 "later": {"pending": True, "format": "csv"},
+                "cells_max": {
+                    "sql": "SELECT cell_id, max(n) AS n, min(tag) AS tag, min(z) AS z, "
+                    "min(y) AS y, min(x) AS x FROM cells GROUP BY cell_id",
+                    "computed": {"double": "n * 2"},
+                },
+                "bad_sql": {"sql": "SELECT nope FROM cells"},
             },
         },
         "presets/eng.image.yaml": {
@@ -752,9 +766,165 @@ def test_block_errors(ctx: RenderContext) -> None:
     }
     with pytest.raises(EngineError, match="must be numeric"):
         run_steps([{**text_props, "properties": ["tag"]}], ctx, b)
-    run_steps([{**text_props, "color_by": "n", "color": "#123456"}], ctx, b)
+    run_steps([{**text_props, "color": "#123456"}], ctx, b)
     assert b.layers[-1]["annotationColor"] == "#123456"
-    assert any("color_by" in w for w in ctx.warnings)
+
+
+# --- conditions, derived tables and colouring ----------------------------------------------
+
+
+def test_parse_condition() -> None:
+    """Conditions read operators, lists and quotes; anything else is explained."""
+    assert tables.parse_condition("Sst >= 5") == tables.Condition("Sst", ">=", ("5",))
+    assert tables.parse_condition("class == 'good'") == tables.Condition("class", "=", ("good",))
+    assert tables.parse_condition("class NOT  IN good, bad|ok") == tables.Condition(
+        "class", "not in", ("good", "bad", "ok")
+    )
+    with pytest.raises(ValueError, match="can't read condition 'Sst'"):
+        tables.parse_condition("Sst")
+
+
+def test_table_conditions(ctx: RenderContext) -> None:
+    """Conditions compare numbers numerically and text as text; columns match case-insensitively."""
+    assert [r["n"] for r in ctx.table_rows("cells", {}, ["n >= 3"])] == ["3", "5"]
+    assert [r["n"] for r in ctx.table_rows("cells", {}, ["tag in a|b", "n != 5"])] == ["3", "1"]
+    assert ctx.table_rows("cells", {}, ["tag not in a"], fields=["CELL_ID"]) == [{"cell_id": "2"}]
+    assert ctx.table_values("cells", "cell_id", {"tag": ["a", "b"]}, ["n > 0"]) == ["1", "2"]
+    sample = ctx.table_rows("cells", {}, [], limit=2)
+    assert len(sample) == 2 and sample == ctx.table_rows("cells", {}, [], limit=2)
+    with pytest.raises(EngineError, match="no column 'q'; columns are: cell_id, z"):
+        ctx.table_rows("cells", {}, ["q > 1"])
+    with pytest.raises(EngineError, match="can't read condition"):
+        ctx.table_rows("cells", {}, ["n"])
+    with pytest.raises(EngineError, match="table 'cells': no column 'q'"):
+        run_steps([{"block": "segmentation", "asset": "mask", "select_table": "cells",
+                    "select_column": "cell_id", "color_by": "q"}], ctx, Builder())  # fmt: skip
+    with pytest.raises(EngineError, match="table 'broken': .*nope"):
+        ctx.table_columns("broken")
+
+
+def test_derived_tables(ctx: RenderContext, tmp_path: Path) -> None:
+    """A derived table is computed once from its inputs, cached as Parquet and queried."""
+    ctx.source.cache_dir = tmp_path  # type: ignore[attr-defined]
+    rows = ctx.table_rows("cells_max", {}, ["double >= 4"])
+    assert [(r["cell_id"], r["n"], r["double"]) for r in rows] == [("1", "5", "10")]
+    cached = list((tmp_path / "ngw-derived").glob("cells_max-*.parquet"))
+    assert len(cached) == 1
+    assert tables.materialize({}, "not sql", cached[0]) == cached[0]  # reused, not rerun
+    with pytest.raises(EngineError, match="table 'bad_sql': .*nope"):
+        ctx.table_rows("bad_sql", {})
+    assert not list((tmp_path / "ngw-derived").glob("bad_sql-*"))
+
+
+def test_when_skips_steps(ctx: RenderContext) -> None:
+    """Steps whose ``when`` renders false-like are skipped."""
+    b = Builder()
+    steps = [
+        {"block": "segmentation", "asset": "mask", "name": str(i), "when": when}
+        for i, when in enumerate(["no", False, "", [], "0", "None", "yes", True])
+    ]
+    run_steps(steps, ctx, b)
+    assert [layer["name"] for layer in b.layers] == ["6", "7"]
+
+
+def test_masks_coloured_by_column(ctx: RenderContext) -> None:
+    """Selected masks get per-cell colours from a numeric or category column, with a legend."""
+    b = Builder()
+    step = {
+        "block": "segmentation",
+        "asset": "mask",
+        "select_table": "cells",
+        "select_column": "cell_id",
+        "where": "n >= 1",
+    }
+    run_steps([{**step, "color_by": "n", "name": "num"}], ctx, b)
+    colors_by_id = b.layers[0]["segmentColors"]
+    assert b.layers[0]["segments"] == ["1", "2"] and colors_by_id["1"] != colors_by_id["2"]
+    assert ctx.notes[0] == "num: coloured by n, viridis from 1.04 to 2.96"
+    run_steps([{**step, "color_by": "tag", "name": "cat"}], ctx, b)
+    assert b.layers[1]["segmentColors"] == {"1": colors.CATEGORICAL[0], "2": colors.CATEGORICAL[1]}
+    assert ctx.notes[1].startswith("cat: coloured by tag: a #")
+    fixed = {**step, "color_by": "n", "colormap": "magma", "color_range": [0, 10], "name": "f"}
+    run_steps([fixed], ctx, b)
+    assert ctx.notes[2] == "f: coloured by n, magma from 0 to 10"
+    with pytest.raises(EngineError, match="unknown colour map 'nope'"):
+        run_steps([{**step, "color_by": "n", "colormap": "nope"}], ctx, b)
+    run_steps([{**step, "where": ["n > 99"], "name": "none"}], ctx, b)
+    assert ctx.warnings == ["none: no rows of table 'cells' match {'where': ['n > 99']}"]
+
+
+def test_points_filtered_sampled_and_coloured(ctx: RenderContext) -> None:
+    """Points honour conditions and limits; sampled points keep the full colour range."""
+    b = Builder()
+    step = {
+        "block": "annotations_from_table",
+        "table": "cells",
+        "name": "p",
+        "centroid": ["z", "y", "x"],
+        "where": "n >= 1",
+        "color_by": "n",
+        "limit": 1,
+    }
+    run_steps([step], ctx, b)
+    layer = b.layers[0]
+    assert len(layer["annotations"]) == 1 and len(layer["annotations"][0]["props"]) == 1
+    assert layer["annotationProperties"] == [{"id": "color", "type": "rgb"}]
+    assert "prop_color()" in layer["shader"] and "8.0" not in layer["shader"]
+    assert ctx.notes == [
+        "p: showing a fixed sample of 1 points; raise the limit for more",
+        "p: coloured by n, viridis from 1.08 to 4.92",
+    ]
+    run_steps([{**step, "where": "n > 99", "color_by": "", "limit": ""}], ctx, b)
+    assert b.layers[1]["annotations"] == [] and "prop_color" not in b.layers[1]["shader"]
+    assert ctx.warnings == ["p: no rows of table 'cells' match ['n > 99']"]
+    # Cell 1 has two rows: the limit counts points (unique cells), not rows, so it isn't pushed
+    # into the query, where a sample of rows could be one cell's duplicates.
+    per_cell = {**step, "color_by": "", "unique_by": ["cell_id"], "name": "u"}
+    limits: list[int | None] = []
+    query = ctx.table_rows
+
+    def spy(*a: Any, limit: int | None = None, **kw: Any) -> list[dict[str, str]]:  # noqa: ANN401
+        """Record the pushed-down limit.
+
+        Parameters
+        ----------
+        *a : Any
+            Positional arguments.
+        limit : int or None
+            Row limit.
+        **kw : Any
+            Keyword arguments.
+
+        Returns
+        -------
+        list[dict[str, str]]
+            Rows.
+        """
+        limits.append(limit)
+        return query(*a, limit=limit, **kw)
+
+    ctx.table_rows = spy  # type: ignore[method-assign]
+    run_steps([{**per_cell, "limit": 2}, {**per_cell, "limit": 1}], ctx, b)
+    assert limits == [None, None]
+    assert [len(layer["annotations"]) for layer in b.layers[2:]] == [2, 1]
+    assert ctx.notes[-1] == "u: showing a fixed sample of 1 points; raise the limit for more"
+    assert [len(layer["annotations"]) for layer in b.layers[2:]] == [2, 1]
+    assert ctx.notes[-1] == "u: showing a fixed sample of 1 points; raise the limit for more"
+
+
+def test_color_helpers() -> None:
+    """Blanks and NaN are grey; flat ranges use the first stop; categories cycle colours."""
+    assert colors.numeric_range(["", "x"]) is None
+    assert not colors.is_numeric(["", ""]) and not colors.is_numeric(["1", "x"])
+    assert colors.numeric_colors(["", "nan", "5"], "viridis", [5, 5]) == [
+        colors.MISSING,
+        colors.MISSING,
+        colors.NUMERIC["viridis"][0].lower(),
+    ]
+    many = [str(i) for i in range(12)] + [""]
+    mapping = colors.category_colors(many, {"3": "#ffffff"})
+    assert mapping[""] == colors.MISSING and mapping["3"] == "#ffffff"
+    assert mapping["0"] == colors.CATEGORICAL[0] and mapping["9"] == mapping["0"]  # 11th unnamed
 
 
 def test_missing_filter_values_warn(ctx: RenderContext) -> None:
@@ -817,7 +987,7 @@ def test_panel_layouts() -> None:
 
 
 def test_views_without_camera_open_on_annotations() -> None:
-    """With no centre set, the view opens on the first annotation point."""
+    """With no centre set, the view opens on the volume's centre, else the first annotation."""
     layers = [{"name": "img"}, {"name": "pts", "annotations": [{"point": [4.0, 5.0, 6.0]}]}]
     assert assemble(Builder(layers=layers), ["c", "z", "y", "x"])["position"] == [
         4.0,
@@ -832,6 +1002,8 @@ def test_views_without_camera_open_on_annotations() -> None:
         5.0,
         6.0,
     ]
+    centred = Builder(layers=layers, default_center=[1.0, 2.0, 3.0])
+    assert assemble(centred, ["z", "y", "x"])["position"] == [1.0, 2.0, 3.0]
 
 
 def test_state_url_uses_environment(monkeypatch: pytest.MonkeyPatch) -> None:

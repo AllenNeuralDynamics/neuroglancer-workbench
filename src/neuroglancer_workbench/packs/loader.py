@@ -532,9 +532,57 @@ def _check_project(p: ProjectSpec) -> list[str]:
     for name, item in located.items():
         if item.path:
             issues += _check_template(f"project.yaml: {name}.path", item.path, allowed, variables)
+    for name, table in p.tables.items():
+        if table.sql:
+            issues += _check_sql_table(name, table, p)
     for name, entity in p.entities.items():
         issues += _check_entity(name, entity, p)
     return issues
+
+
+def sql_references(sql: str, tables: list[str]) -> list[str]:
+    """Tables a derived table's SQL refers to, by whole-word name.
+
+    Parameters
+    ----------
+    sql : str
+        DuckDB query.
+    tables : list[str]
+        Names of the pack's tables.
+
+    Returns
+    -------
+    list[str]
+        Referenced names, in pack order.
+    """
+    return [t for t in tables if re.search(rf"(?<![\w.]){re.escape(t)}(?!\w)", sql)]
+
+
+def _check_sql_table(name: str, table: TableSpec, p: ProjectSpec) -> list[str]:
+    """Check a derived table's references: file tables only, at least one.
+
+    Parameters
+    ----------
+    name : str
+        Table name.
+    table : TableSpec
+        Its spec.
+    p : ProjectSpec
+        The project.
+
+    Returns
+    -------
+    list[str]
+        Problems found.
+    """
+    where = f"project.yaml: tables.{name}.sql"
+    refs = sql_references(table.sql or "", [t for t in p.tables if t != name])
+    if not refs:
+        return [f"{where}: refers to no other table of the pack"]
+    derived = [r for r in refs if p.tables[r].sql]
+    if derived:
+        return [f"{where}: refers to derived table(s) {derived}; derive from file tables only"]
+    return []
 
 
 def _check_domains(p: ProjectSpec) -> list[str]:
@@ -659,6 +707,9 @@ def _is_pending(kind: str, name: str, p: ProjectSpec) -> bool:
     if kind == "entities":
         table = p.tables.get(p.entities[name].table or "")
         return bool(table and table.pending)
+    if kind == "tables" and p.tables[name].sql:
+        refs = sql_references(p.tables[name].sql or "", [t for t in p.tables if t != name])
+        return any(p.tables[r].pending for r in refs)
     return getattr(p, kind)[name].pending
 
 
@@ -787,8 +838,9 @@ def _check_steps(
         args = {k: v for k, v in step.items() if k != "block"}
         if spec.required - args.keys():
             issues.append(f"{loc}: missing argument(s) {sorted(spec.required - args.keys())}")
-        if args.keys() - spec.allowed:
-            issues.append(f"{loc}: unknown argument(s) {sorted(args.keys() - spec.allowed)}")
+        if args.keys() - spec.allowed - {"when"}:
+            unknown = sorted(args.keys() - spec.allowed - {"when"})
+            issues.append(f"{loc}: unknown argument(s) {unknown}")
         for key, needs in spec.together.items():
             if key in args and needs - args.keys():
                 issues.append(f"{loc}: '{key}' needs {sorted(needs - args.keys())}")

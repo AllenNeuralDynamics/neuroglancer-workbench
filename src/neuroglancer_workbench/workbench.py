@@ -372,6 +372,8 @@ class Workbench(ReviewTools):
             self._view = view
             self._review = None  # a new view ends any review (start_review sets it afterwards)
             out = {"summary": summarize(view.state), "warnings": list(view.warnings)}
+            if view.notes:
+                out["notes"] = list(view.notes)
             out["ran_with"] = view.ran_with
             out.update(self._show(view.state) if show else self._hold())
         return out

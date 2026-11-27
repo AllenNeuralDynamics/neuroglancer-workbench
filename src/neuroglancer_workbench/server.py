@@ -25,8 +25,8 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
 5. For quality reviews: start_review, then the user draws regions (or mark_region for
    "mark this view"); label_regions, review_summary, export_review, cells_in_regions.
 
-Report the warnings tools return. Don't paste Neuroglancer state JSON to the user;
-use links. Prefer recipes over building views by hand.
+Report the warnings tools return, and the notes (e.g. what layer colours mean). Don't paste
+Neuroglancer state JSON to the user; use links. Prefer recipes over building views by hand.
 """
 
 

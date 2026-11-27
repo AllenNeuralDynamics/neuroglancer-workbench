@@ -1,0 +1,11 @@
+id: hcr.cell_points
+kind: annotation
+extends: base.annotation_points
+description: Cells as points at their centroids; classifier classes keep their colours when coloured by class.
+settings:
+  point_size: 8
+  colors:
+    good: "#33A02C"
+    bad_ok: "#FFD400"
+    bad: "#E31A1C"
+    merged: "#B15FFF"

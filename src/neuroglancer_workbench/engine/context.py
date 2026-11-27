@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
-from collections.abc import Callable, Iterator, Mapping
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from neuroglancer_workbench.packs import Pack
+from neuroglancer_workbench.packs.loader import sql_references
 from neuroglancer_workbench.packs.models import GridRef
 from neuroglancer_workbench.packs.templates import render
 
@@ -62,6 +66,8 @@ class RenderContext:
         Shared memo of fetched and derived values.
     warnings : list[str] or None
         Shared list of warnings.
+    notes : list[str] or None
+        Shared list of notes for the user, such as colour legends.
     """
 
     def __init__(
@@ -72,6 +78,7 @@ class RenderContext:
         variables: dict[str, Any],
         cache: dict[Any, Any] | None = None,
         warnings: list[str] | None = None,
+        notes: list[str] | None = None,
     ) -> None:
         """Store the inputs."""
         self.pack = pack
@@ -81,6 +88,7 @@ class RenderContext:
         self.variables = dict(variables)
         self._cache = {} if cache is None else cache
         self.warnings = [] if warnings is None else warnings
+        self.notes = [] if notes is None else notes
 
     def with_vars(self, **values: Any) -> RenderContext:  # noqa: ANN401
         """Return a child context with some variables set.
@@ -102,7 +110,19 @@ class RenderContext:
             {**self.variables, **values},
             self._cache,
             self.warnings,
+            self.notes,
         )
+
+    def note(self, message: str) -> None:
+        """Record a note for the user once (e.g. what the colours of a layer mean).
+
+        Parameters
+        ----------
+        message : str
+            Note text.
+        """
+        if message not in self.notes:
+            self.notes.append(message)
 
     def warn(self, message: str) -> None:
         """Record a warning once.
@@ -314,11 +334,18 @@ class RenderContext:
 
     # --- tables and entities --------------------------------------------------------------
 
-    def table_rows(self, name: str, filters: Mapping[str, Any]) -> list[dict[str, str]]:
-        """Read a table for the current variables and keep rows matching the filters.
+    def table_rows(
+        self,
+        name: str,
+        filters: Mapping[str, Any],
+        where: Sequence[str] = (),
+        fields: Sequence[str] | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, str]]:
+        """Read a table for the current variables and keep rows matching filters and conditions.
 
-        CSV tables without computed columns are parsed in Python and cached whole; Parquet
-        tables and tables with computed columns are queried with DuckDB.
+        Plain CSV tables queried by equality only are parsed in Python and cached whole;
+        everything else (Parquet, computed columns, derived tables, conditions) goes to DuckDB.
 
         Parameters
         ----------
@@ -326,37 +353,46 @@ class RenderContext:
             Table name.
         filters : Mapping[str, Any]
             Column -> value or list of values; an empty list means no filter.
+        where : Sequence[str]
+            Conditions such as ``"Sst >= 5"`` (see :func:`tables.parse_condition`).
+        fields : Sequence[str] or None
+            Columns to return (default: all).
+        limit : int or None
+            Keep at most this many rows (a fixed sample).
 
         Returns
         -------
         list[dict[str, str]]
             Matching rows, values as text.
         """
-        spec, url = self._table(name)
-        if spec.format != "csv" or spec.computed:
-            return self._query(name, url, filters)
+        spec = self._spec(name)
+        if self._plain_csv(spec) and not where and not fields and limit is None:
+            url = self.asset_url_for(spec.path)
 
-        def load() -> list[dict[str, str]]:
-            """Read and parse the CSV.
+            def load() -> list[dict[str, str]]:
+                """Read and parse the CSV.
 
-            Returns
-            -------
-            list[dict[str, str]]
-                All rows.
-            """
-            text = self.source.read_bytes(url).decode("utf-8")
-            return list(csv.DictReader(io.StringIO(text)))
+                Returns
+                -------
+                list[dict[str, str]]
+                    All rows.
+                """
+                text = self.source.read_bytes(url).decode("utf-8")
+                return list(csv.DictReader(io.StringIO(text)))
 
-        rows = self.memo(("rows", url), load)
-        for column, wanted in filters.items():
-            values = wanted if isinstance(wanted, list) else [wanted]
-            if values:
-                keep = {str(v) for v in values}
-                rows = [r for r in rows if r.get(column) in keep]
-        return rows
+            rows = self.memo(("rows", url), load)
+            for column, wanted in filters.items():
+                values = wanted if isinstance(wanted, list) else [wanted]
+                if values:
+                    keep = {str(v) for v in values}
+                    rows = [r for r in rows if r.get(column) in keep]
+            return rows
+        return self._query(name, filters, where, fields, False, limit)
 
-    def table_values(self, name: str, column: str, filters: Mapping[str, Any]) -> list[str]:
-        """Distinct values of one column, for rows matching the filters (e.g. cell ids).
+    def table_values(
+        self, name: str, column: str, filters: Mapping[str, Any], where: Sequence[str] = ()
+    ) -> list[str]:
+        """Distinct values of one column, for rows matching filters and conditions.
 
         Parameters
         ----------
@@ -366,6 +402,8 @@ class RenderContext:
             Column to return.
         filters : Mapping[str, Any]
             Column -> value or list of values.
+        where : Sequence[str]
+            Conditions such as ``"Sst >= 5"``.
 
         Returns
         -------
@@ -377,16 +415,17 @@ class RenderContext:
         EngineError
             If the column doesn't exist.
         """
-        spec, url = self._table(name)
-        if spec.format != "csv" or spec.computed:
-            return self._query(name, url, filters, column)
-        try:
-            return list(dict.fromkeys(row[column] for row in self.table_rows(name, filters)))
-        except KeyError:
-            raise EngineError(f"table '{name}' has no column '{column}'") from None
+        spec = self._spec(name)
+        if self._plain_csv(spec) and not where:
+            try:
+                return list(dict.fromkeys(row[column] for row in self.table_rows(name, filters)))
+            except KeyError:
+                raise EngineError(f"table '{name}' has no column '{column}'") from None
+        rows = self._query(name, filters, where, [column], True, None)
+        return [next(iter(row.values())) for row in rows]
 
-    def _table(self, name: str) -> tuple[Any, str]:
-        """Look up a readable table and its location.
+    def table_columns(self, name: str) -> list[str]:
+        """Column names of a table for the current variables (e.g. one per gene of a round).
 
         Parameters
         ----------
@@ -395,8 +434,48 @@ class RenderContext:
 
         Returns
         -------
-        tuple
-            Its spec and URL.
+        list[str]
+            Names, computed columns included.
+
+        Raises
+        ------
+        EngineError
+            If the table can't be read.
+        """
+        source = self.table_source(name)
+        try:
+            return self.memo(("columns", source), lambda: tables.columns(source))
+        except ValueError as err:
+            raise EngineError(f"table '{name}': {err}") from None
+
+    @staticmethod
+    def _plain_csv(spec: Any) -> bool:  # noqa: ANN401
+        """Whether a table is a CSV file without computed columns.
+
+        Parameters
+        ----------
+        spec : Any
+            Table spec.
+
+        Returns
+        -------
+        bool
+            True if Python can filter it directly.
+        """
+        return spec.format == "csv" and not spec.computed and not spec.sql
+
+    def _spec(self, name: str) -> Any:  # noqa: ANN401
+        """Look up a readable table.
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+
+        Returns
+        -------
+        Any
+            Its spec.
 
         Raises
         ------
@@ -406,64 +485,136 @@ class RenderContext:
         spec = self.project.tables[name]
         if spec.pending:
             raise EngineError(f"table '{name}' is pending (no published location yet)")
-        return spec, self.asset_url_for(spec.path)
+        return spec
 
-    def _query(
-        self, name: str, url: str, filters: Mapping[str, Any], column: str | None = None
-    ) -> Any:  # noqa: ANN401
-        """Query a table with DuckDB, memoized per filters.
+    def table_source(self, name: str) -> tables.Source:
+        """Return the local file behind a table (fetched, or computed and cached if derived).
 
         Parameters
         ----------
         name : str
             Table name.
-        url : str
-            Its location.
-        filters : Mapping[str, Any]
-            Column -> value or list of values.
-        column : str or None
-            Return this column's distinct values instead of rows.
 
         Returns
         -------
-        Any
-            Rows or values (see :func:`tables.select`).
+        tables.Source
+            File, format and computed columns.
 
         Raises
         ------
         EngineError
-            If the file can't be found or the query fails.
+            If an input can't be found or the derived table's SQL fails.
         """
-        spec = self.project.tables[name]
+        spec = self._spec(name)
+        computed = tuple(spec.computed.items())
+        if not spec.sql:
+            url = self.asset_url_for(spec.path)
+            try:
+                path = self.memo(("file", url), lambda: local_file(self.source, url))
+            except SourceError as err:
+                raise EngineError(f"table '{name}': {err}") from None
+            return tables.Source(path, spec.format, computed)
+        others = [t for t in self.project.tables if t != name]
+        views = {ref: self.table_source(ref) for ref in sql_references(spec.sql, others)}
+
+        def build() -> tables.Source:
+            """Compute the derived table, or reuse its cached Parquet.
+
+            Returns
+            -------
+            tables.Source
+                The cached Parquet.
+
+            Raises
+            ------
+            EngineError
+                If the SQL fails.
+            """
+            digest = hashlib.sha1(spec.sql.encode())  # noqa: S324 - a cache key, not security
+            for ref, src in sorted(views.items()):
+                stat = src.path.stat()
+                digest.update(
+                    f"{ref}|{src.path}|{stat.st_size}|{stat.st_mtime_ns}|{src.computed}".encode()
+                )
+            out = self._derived_dir() / f"{name}-{digest.hexdigest()[:16]}.parquet"
+            try:
+                return tables.Source(tables.materialize(views, spec.sql, out), "parquet", computed)
+            except ValueError as err:
+                raise EngineError(f"table '{name}': {err}") from None
+
+        return self.memo(("derived", name, tuple(sorted(views.items()))), build)
+
+    def _derived_dir(self) -> Path:
+        """Folder for derived tables: the source's cache, or the temporary folder.
+
+        Returns
+        -------
+        Path
+            ``<cache>/ngw-derived`` or ``<temp>/neuroglancer-workbench/derived``.
+        """
+        cache = getattr(self.source, "cache_dir", None)
+        if cache:
+            return Path(cache) / "ngw-derived"
+        return Path(tempfile.gettempdir()) / "neuroglancer-workbench" / "derived"
+
+    def _query(
+        self,
+        name: str,
+        filters: Mapping[str, Any],
+        where: Sequence[str],
+        fields: Sequence[str] | None,
+        distinct: bool,
+        limit: int | None,
+    ) -> list[dict[str, str]]:
+        """Query a table with DuckDB, memoized.
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+        filters : Mapping[str, Any]
+            Column -> value or list of values.
+        where : Sequence[str]
+            Conditions.
+        fields : Sequence[str] or None
+            Columns to return.
+        distinct : bool
+            Drop duplicate rows.
+        limit : int or None
+            Row limit.
+
+        Returns
+        -------
+        list[dict[str, str]]
+            Rows; raises `EngineError` if the query fails.
+        """
+        source = self.table_source(name)
         frozen = tuple(
             sorted(
                 (k, tuple(map(str, v if isinstance(v, list) else [v]))) for k, v in filters.items()
             )
         )
+        key = ("query", name, source, frozen, tuple(where), tuple(fields or ()), distinct, limit)
 
-        def run() -> Any:  # noqa: ANN401
-            """Find the file and query it.
+        def run() -> list[dict[str, str]]:
+            """Run the query.
 
             Returns
             -------
-            Any
-                Rows or values.
+            list[dict[str, str]]
+                Rows.
 
             Raises
             ------
             EngineError
-                If DuckDB rejects the query.
+                If DuckDB rejects it.
             """
-            path = self.memo(("file", url), lambda: local_file(self.source, url))
             try:
-                return tables.select(path, spec.format, spec.computed, filters, column)
+                return tables.select(source, filters, where, fields, distinct, limit)
             except ValueError as err:
                 raise EngineError(f"table '{name}': {err}") from None
 
-        try:
-            return self.memo(("query", name, url, column, frozen), run)
-        except SourceError as err:
-            raise EngineError(f"table '{name}': {err}") from None
+        return self.memo(key, run)
 
     def asset_url_for(self, template: str) -> str:
         """Render a ``project.yaml`` path template (tables, transforms).

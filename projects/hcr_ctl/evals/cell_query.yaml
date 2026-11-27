@@ -1,0 +1,37 @@
+# Table-driven views: cells chosen by conditions on spot counts, volume and classifier class.
+cases:
+  - id: threshold_coloured
+    description: Pick cells by a spot-count threshold and colour them by another gene.
+    tags: [cell-query, recipe-params]
+    turns:
+      - user: In round 2 of mouse 800792, show the cells with at least 10 Pthlh spots, coloured by their Hpse count.
+        script:
+          - tool: run_recipe
+            args:
+              project: hcr_ctl
+              recipe: cell_query
+              params: {mouse: "800792", round: R2, where: ["Pthlh >= 10"], color_by: Hpse}
+          - answer: The R2 cells with 10 or more Pthlh spots are shown, coloured by Hpse count (viridis).
+    checks:
+      - recipe: cell_query
+      - tool_args: {tool: run_recipe, args: {params: {round: R2, color_by: Hpse}}}
+      - segments: {layer: "selected cells$", ids: [4, 14]}
+      - max_tool_calls: 5
+
+  - id: class_and_points
+    description: Combine a class condition with a spot threshold and show points too.
+    tags: [cell-query, classifier, recipe-params]
+    turns:
+      - user: Mark the R1 cells of mouse 800792 with at least 20 Slc17a7 spots as points as well as masks, coloured by classifier class.
+        script:
+          - tool: run_recipe
+            args:
+              project: hcr_ctl
+              recipe: cell_query
+              params: {mouse: "800792", where: ["Slc17a7 >= 20"], color_by: class, points: true}
+          - answer: Three R1 cells have 20 or more Slc17a7 spots; they are shown as masks and points coloured by class.
+    checks:
+      - recipe: cell_query
+      - segments: {layer: "selected cells$", ids: [4, 14, 59012]}
+      - annotations: {layer: "selected points$", count: 3}
+      - max_tool_calls: 5

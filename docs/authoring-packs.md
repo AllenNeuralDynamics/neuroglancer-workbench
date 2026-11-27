@@ -49,7 +49,7 @@ Then open a PR and ask a project scientist to review it.
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
 | `coordinates` | `units`, `axes`, and `voxel_size` or `voxel_size_from: ome_zarr` |
 | `entities` | Addressable objects: `key`, `table`, `label_asset` (label value = id), `centroid` columns and their `centroid_axes` (default `[z, y, x]`); group entities add `members_of`, `member_key` |
-| `tables` | `{path or pending, format, columns, computed, coordinates, description}`. `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. `computed` adds columns as DuckDB SQL expressions over the table (e.g. a class label from probability columns); they can be filtered on and used as entity columns. Parquet tables, and tables with computed columns, are queried with DuckDB. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets: they are read from a local copy, `<cache>/co-asset/<name>/<file>`, `<cache>/data-assets/<name>/<file>`, `/data/<name>/<file>` (in a capsule), or `<cache>/data-assets/<asset id>/<file>` when that folder's `data_description.json` names the asset |
+| `tables` | `{path, sql or pending, format, columns, computed, coordinates, description}`. File tables need `format` (`parquet` or `csv`). `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. `computed` adds columns as DuckDB SQL expressions over the table (e.g. a class label from probability columns); they can be filtered on and used as entity columns. Parquet tables, and tables with computed columns, are queried with DuckDB. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets: they are read from a local copy, `<cache>/co-asset/<name>/<file>`, `<cache>/data-assets/<name>/<file>`, `/data/<name>/<file>` (in a capsule), or `<cache>/data-assets/<asset id>/<file>` when that folder's `data_description.json` names the asset. **Derived tables** give `sql` instead of `path`: a DuckDB query over other (file) tables by name, e.g. a `PIVOT` to one row per cell with a column per gene joined to classifier classes. It runs once per dataset and is cached as Parquet under `<cache>/ngw-derived/`; it is pending while any input is |
 | `transforms` | `{path or pending, kind, reference, description}`. Layer blocks may only use `affine` transforms; others are documented, not rendered |
 
 **Templates:** paths use `{name}` fields that refer to variables, discovery fields or other assets.
@@ -82,12 +82,21 @@ Then open a PR and ask a project scientist to review it.
   golden snapshot. They also show agents how the recipe is meant to be called.
 - **Empty lists mean "all":** `for_each` over an empty list iterates the variable's `domain`;
   `image_channels` with no `wavelengths` or `genes` shows every channel.
+- **`when`:** any step may set `when: "{param}"`; it is skipped when that renders false, `"no"`, `"0"`, `""` or
+  an empty list (e.g. `masks`/`points` switches).
+- **Conditions (`where`):** a condition or list of them, each `<column> <op> <value>` with op `=`, `!=`, `<`,
+  `<=`, `>`, `>=`, `in` or `not in` (`in` values separated by `|` or `,`). Numbers compare numerically, other values
+  as text, and column names match case-insensitively. An unknown column is an error that lists the columns.
+- **Colouring (`color_by`):** a numeric column gets a colour map (`colormap`: `viridis`, `magma`, `coolwarm`) over
+  `color_range`, by default the 2nd–98th percentile of all matching rows. A text column gets one colour per value,
+  from the preset's `colors` when named there, else Tableau 10. Blanks are grey. Each coloured layer adds a legend
+  to the render's **notes**, which agents relay to the user.
 
 | Block | Arguments (required in bold) |
 |---|---|
 | `image_channels` | **`asset`**, `round`, `wavelengths`, `genes`, `preset`, `visible`, `label`, `transform`, `channel_var` (default `wavelength`), `channel_label` (default `gene`) |
-| `segmentation` | **`asset`**, `round`, `select` (ids), `select_table` + `select_column` + `select_where` (ids from a table query, e.g. every cell of one class), `color` or `color_key` (a key into the preset's `colors`), `preset`, `visible`, `name`, `transform` |
-| `annotations_from_table` | **`table`**, **`name`**, **`centroid`**, `filter` (column → value or list; an empty list keeps all), `unique_by`, `centroid_axes`, `color`, `color_by` (not rendered yet), `properties` (numeric columns), `preset` |
+| `segmentation` | **`asset`**, `round`, `select` (ids), `select_table` + `select_column` + `select_where` (ids from a table query, e.g. every cell of one class) and `where` (conditions), `color_by` + `colormap` + `color_range` (per-segment colours; need `select_table`), `color` or `color_key` (a key into the preset's `colors`), `preset`, `visible`, `name`, `transform` |
+| `annotations_from_table` | **`table`**, **`name`**, **`centroid`**, `filter` (column → value or list; an empty list keeps all), `where` (conditions), `limit` (a fixed sample, with a note), `unique_by`, `centroid_axes`, `color`, `color_by` + `colormap` + `color_range` (per-point colours), `properties` (numeric columns), `preset` |
 | `view` | `center`, `zoom_um`, `layout`, `orientation`, `preset` |
 | `panel` | **`layers`** (steps), `title`, `view`, `link` |
 | `layout` | **`type`**, `max_cols` |
