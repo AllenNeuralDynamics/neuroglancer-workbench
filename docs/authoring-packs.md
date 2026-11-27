@@ -187,8 +187,9 @@ A kit is the shared part of packs on one modality and pipeline: a `kit.yaml` wit
 `presets/`, `recipes/` and `reviews/`. Kits ship in `src/neuroglancer_workbench/kits/<name>/`.
 
 - **Including:** `include: [aind.hcr]` in `project.yaml`. On load, each kit's sections merge under the pack's (the
-  pack's entries win by name; `variables` are combined; `coordinates` come from the pack if it sets them). The
-  kit's presets, recipes and review schemas join the pack's, and a pack file with the same id replaces the kit's.
+  pack's entries win by name, then earlier kits over later ones; `variables` are combined; `coordinates` come from
+  the pack if it sets them). The kit's presets, recipes and review schemas join the pack's (earlier kits first),
+  and a pack file with the same id replaces the kit's. Issues found in kit files are prefixed `kit <id>:`.
   `{kit: aind.hcr, recipes: [round_view, cell]}` takes only some recipes.
 - **Requirements:** `kit.yaml` `requires: {key, fields}` names the discovery key and record fields its templates
   use. `aind.hcr` needs `key: mouse` and `fields: [rounds, derived_assets]` (`rounds` maps `R1…Rn` to processed

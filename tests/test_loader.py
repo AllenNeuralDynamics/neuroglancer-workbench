@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -384,6 +385,48 @@ def test_kit_merges_under_the_pack(
     assert set(pack.recipes) == {"view"} and pack.recipes["view"].examples == examples
     assert pack.get_preset("demo.image").kind == "image"
     assert set(loader.available_kits()) == {"k", "unnamed"}
+
+
+def test_kit_review_fixes(
+    kits: Path, pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """Wrong types are reported, kit files are named in issues, and the first kit wins."""
+    files = _kit_pack(pack_files, ["k"])
+    files["project.yaml"]["variables"] = "round"
+    files["project.yaml"]["assets"] = ["x"]
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(files))
+    issues = "\n".join(err.value.issues)
+    assert "project.yaml: variables: Input should be a valid list" in issues
+    assert "project.yaml: assets: Input should be a valid dictionary" in issues
+    for include, message in (
+        ("k", "include: expected a list of kits"),
+        ([{"kit": "k", "recipes": [{"x": 1}]}], "recipes must be a list of recipe ids"),
+    ):
+        bad = _kit_pack(pack_files, include)
+        with pytest.raises(PackValidationError, match=re.escape(message)):
+            load_pack(write_pack(bad))
+    # A pack asset override that breaks a kit recipe: the issue names the kit's file.
+    files = _kit_pack(pack_files, ["k"])
+    files["project.yaml"]["transforms"] = {}
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(files))
+    issues = err.value.issues
+    assert any(i.startswith("kit k: recipes/view.yaml") for i in issues), issues
+    # Two kits with the same recipe: the first one's wins, as for data sections.
+    second = {**pack_files[R], "description": "second"}
+    _kit(kits / "k2", {"kit.yaml": {"id": "k2"}, "recipes/view.yaml": second})
+    first = load_pack(write_pack(_kit_pack(pack_files, ["k", "k2"])))
+    assert first.recipes["view"].description == pack_files[R]["description"]
+    # Broken and duplicate kits are skipped with a note, not a crash.
+    _kit(kits / "broken", {"kit.yaml": "id: [unclosed"})
+    _kit(kits / "dup", {"kit.yaml": {"id": "k"}})
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(_kit_pack(pack_files, ["k", "nope"])))
+    issues = "\n".join(err.value.issues)
+    assert "kits: broken/kit.yaml: invalid YAML" in issues
+    assert "kit.yaml: kit id 'k' is used twice" in issues
+    assert issues.count("is used twice") == 1
 
 
 @pytest.mark.parametrize(
