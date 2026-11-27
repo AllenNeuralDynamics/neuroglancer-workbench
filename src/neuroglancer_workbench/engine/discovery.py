@@ -72,10 +72,12 @@ def aind_docdb(source: DataSource, spec: DiscoverySpec, key: str) -> dict[str, A
       ascending order and labelled with ``label`` (default ``"{n}"``, e.g. ``"R{n}"``), so
       the field becomes ``{label: name}``. Without it the field is the single chosen name.
     - Within a group (or overall), the name that sorts last wins: for AIND names, the latest
-      processing. ``options.pin`` (field -> label or name -> name) overrides a choice.
+      processing. ``options.pin`` (field -> name, or field -> {label: name}) overrides a
+      choice, and also supplies assets DocDB doesn't index.
+    - A dotted field name (``derived_assets.hcr_release``) sets a nested key.
 
-    ``options.filter`` adds a DocDB filter (e.g. a project name) and ``options.url`` replaces
-    the endpoint.
+    ``options.filter`` adds a DocDB filter (e.g. a project name; combined with the subject
+    by ``$and``) and ``options.url`` replaces the endpoint.
 
     Parameters
     ----------
@@ -96,7 +98,8 @@ def aind_docdb(source: DataSource, spec: DiscoverySpec, key: str) -> dict[str, A
     SourceError
         If the subject has no DocDB records, or a rule is malformed.
     """
-    query = {**docdb.subject_filter(key), **spec.options.get("filter", {})}
+    extra = spec.options.get("filter")
+    query = {"$and": [docdb.subject_filter(key), extra]} if extra else docdb.subject_filter(key)
     url = spec.options.get("url", docdb.DOCDB_URL)
     names = sorted({r["name"] for r in docdb.find(source, query, {"name": 1}, url) if "name" in r})
     if not names:
@@ -109,19 +112,40 @@ def aind_docdb(source: DataSource, spec: DiscoverySpec, key: str) -> dict[str, A
         except (KeyError, re.error) as err:
             raise SourceError(f"discovery field '{field}': bad pattern ({err})") from None
         matches = [(m, n) for n in names if (m := pattern.fullmatch(n))]
-        if not matches:
-            continue
         group = rule.get("number_by")
         if not group:
-            record[field] = pins.get(field) or matches[-1][1]
+            # A pin also covers assets DocDB doesn't index.
+            chosen = pins.get(field) or (matches[-1][1] if matches else None)
+            if chosen:
+                _set(record, field, chosen)
             continue
         if group not in pattern.groupindex:
             raise SourceError(f"discovery field '{field}': no group '{group}' in the pattern")
         newest = {m[group]: n for m, n in matches}  # names are sorted, so the last one wins
         label = str(rule.get("label", "{n}"))
         numbered = {label.format(n=i): newest[g] for i, g in enumerate(sorted(newest), 1)}
-        record[field] = {**numbered, **pins.get(field, {})}
+        numbered.update(pins.get(field, {}))
+        if numbered:
+            _set(record, field, numbered)
     return record
+
+
+def _set(record: dict[str, Any], field: str, value: Any) -> None:  # noqa: ANN401
+    """Set a record field; a dotted name (``derived_assets.x``) sets a nested key.
+
+    Parameters
+    ----------
+    record : dict
+        Record being built.
+    field : str
+        Field name.
+    value : Any
+        Value.
+    """
+    *parents, last = field.split(".")
+    for part in parents:
+        record = record.setdefault(part, {})
+    record[last] = value
 
 
 ADAPTERS: dict[str, Callable[[DataSource, DiscoverySpec, str], dict[str, Any]]] = {

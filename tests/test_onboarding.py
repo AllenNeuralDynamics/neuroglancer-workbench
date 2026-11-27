@@ -64,6 +64,10 @@ def _matches(record: dict[str, Any], query: dict[str, Any]) -> bool:
             if not any(_matches(record, q) for q in want):
                 return False
             continue
+        if field == "$and":
+            if not all(_matches(record, q) for q in want):
+                return False
+            continue
         have: Any = record
         for part in field.split("."):
             have = have.get(part) if isinstance(have, dict) else None
@@ -188,6 +192,24 @@ def test_docdb_discovery() -> None:
         FakeDocDB(), _spec(fields={"r": ROUNDS}, filter={"data_description.project_name": "P"}), "7"
     )
     assert only_p == {"r": {"R1": f"HCR_7_{TS.format(1)}_processed_{TS.format(5)}"}}
+    # A filter with its own $or keeps the subject condition.
+    either = {
+        "$or": [{"data_description.project_name": "P"}, {"data_description.project_name": "Q"}]
+    }
+    source = FakeDocDB()
+    assert aind_docdb(source, _spec(fields={"r": ROUNDS}, filter=either), "7") == only_p
+    assert '"$and"' in parse_qs(urlparse(source.urls[0]).query)["filter"][0]
+    # Pins cover assets DocDB doesn't index; dotted fields nest.
+    fields = {
+        "d.missing": {"pattern": "zz"},
+        "r": {**ROUNDS, "pattern": "(?P<acq>zz)"},
+        "d.rel": {"pattern": "proj_.*"},
+    }
+    pins = {"d.missing": "pinned", "r": {"R1": "x"}}
+    assert aind_docdb(FakeDocDB(), _spec(fields=fields, pin=pins), "7") == {
+        "d": {"missing": "pinned", "rel": "proj_release_2026-02-01_00-00-00"},
+        "r": {"R1": "x"},
+    }
 
 
 @pytest.mark.parametrize(
