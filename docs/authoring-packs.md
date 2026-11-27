@@ -47,6 +47,7 @@ Then open a PR and ask a project scientist to review it.
 | `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
 | `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog`, `aind_docdb` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`). `aind_docdb` options: `fields` maps each record field to `{pattern, number_by, label}` (a regex over the subject's DocDB asset names, `{key}` = subject; with `number_by` a named group, matches are numbered in order, e.g. `label: "R{n}"`; the name that sorts last, i.e. the newest processing, wins), `pin` (field → name, or field → {label: name}; also covers assets DocDB doesn't index) and `filter` (an extra DocDB filter, combined with the subject). A dotted field name (`derived_assets.hcr_release`) sets a nested key |
 | `aind` | `project_names` (DocDB `data_description.project_name`), `subjects`, `modalities`: where the project sits in AIND metadata; `ngw project inspect --pack <id>` rereads it |
+| `include` | Modality kits to take, e.g. `[aind.hcr]`, or `{kit, recipes}` to take only some recipes. See [Kits](#kits) |
 | `domains` | Variable → where its values come from, so recipes can say "all rounds" or "all channels": `{discovery: <field>}` (keys of a record field) or `{asset: <json asset>, json_path}` (keys of a JSON object) |
 | `assets` | Name → `{path, kind, format, voxel_size or grid, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other`. Use `grid: {asset, level}` when a store has no OME metadata and its spacing varies by dataset ("same grid as level N of that asset") |
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
@@ -178,6 +179,25 @@ cases:
     would also match a temp path such as `tmp7oqs014x`.
 - **Write checks on outcomes, not paths.** A model may call `describe_project` first or pass a different but valid
   parameter; check the view it ends with. Keep `max_tool_calls` generous, since it is a budget, not the ideal.
+
+## Kits
+
+A kit is the shared part of packs on one modality and pipeline: a `kit.yaml` with data-model sections
+(`variables`, `defaults`, `domains`, `assets`, `labels`, `coordinates`, `entities`, `tables`, `transforms`), plus
+`presets/`, `recipes/` and `reviews/`. Kits ship in `src/neuroglancer_workbench/kits/<name>/`.
+
+- **Including:** `include: [aind.hcr]` in `project.yaml`. On load, each kit's sections merge under the pack's (the
+  pack's entries win by name, then earlier kits over later ones; `variables` are combined; `coordinates` come from
+  the pack if it sets them). The kit's presets, recipes and review schemas join the pack's (earlier kits first),
+  and a pack file with the same id replaces the kit's. Issues found in kit files are prefixed `kit <id>:`.
+  `{kit: aind.hcr, recipes: [round_view, cell]}` takes only some recipes.
+- **Requirements:** `kit.yaml` `requires: {key, fields}` names the discovery key and record fields its templates
+  use. `aind.hcr` needs `key: mouse` and `fields: [rounds, derived_assets]` (`rounds` maps `R1…Rn` to processed
+  assets; `derived_assets.roi_classifier_3d` names the classifier asset).
+- **Examples:** kit recipes carry no examples, since examples depend on a pack's fixtures. The pack lists them in
+  `examples.yaml` (recipe id → list of parameter sets), and they are golden-tested like its own.
+- **What stays in the pack:** identity and `aind`, discovery, CONTEXT.md, project tables and recipes, fixtures,
+  goldens and evals.
 
 ## How rendering works
 

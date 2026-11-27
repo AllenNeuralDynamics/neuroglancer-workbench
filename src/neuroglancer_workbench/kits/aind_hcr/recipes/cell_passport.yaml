@@ -34,5 +34,3 @@ build:
   - block: layout
     type: grid
     max_cols: 3
-examples:
-  - {mouse: "800792", cell_id: 4, rounds: [R1, R2]}

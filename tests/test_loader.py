@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -281,3 +282,198 @@ def test_hcr_ctl_pack() -> None:
     assert pack.project.assets["mask_l2"].grid.level == 2
     assert pack.resolve_preset("hcr.default")["colors"]["488"] == "#2E8B57"
     assert pack.resolve_preset("hcr.pipeline")["contrast"]["range"] == [90, 1200]
+
+
+# --- kits ----------------------------------------------------------------------------------
+
+
+def _kit(root: Path, files: dict[str, Any]) -> None:
+    """Write a kit's files.
+
+    Parameters
+    ----------
+    root : Path
+        Kit directory.
+    files : dict[str, Any]
+        Relative path -> YAML mapping or text.
+    """
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = content if isinstance(content, str) else yaml.safe_dump(content)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def kits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pack_files: dict[str, Any]) -> Path:
+    """Point the loader at a temporary kits folder holding kit ``k`` (the demo pack's recipe).
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest temporary directory.
+    monkeypatch : pytest.MonkeyPatch
+        Patcher.
+    pack_files : dict
+        Demo pack files; its recipe and preset move into the kit.
+
+    Returns
+    -------
+    Path
+        The kits folder.
+    """
+    root = tmp_path / "kits"
+    monkeypatch.setattr(loader, "KITS_DIR", root)
+    project = pack_files["project.yaml"]
+    _kit(
+        root / "k",
+        {
+            "kit.yaml": {
+                "id": "k",
+                "requires": {"key": "dataset", "fields": ["rounds"]},
+                "variables": ["round", "extra"],
+                "assets": {
+                    **project["assets"],
+                    "img": {"path": "{root}/kit.zarr", "kind": "image"},
+                },
+                "coordinates": project["coordinates"],
+                "tables": project["tables"],
+                "entities": project["entities"],
+            },
+            "recipes/view.yaml": pack_files[R],
+            **{k: v for k, v in pack_files.items() if k.startswith(("presets/", "reviews/"))},
+        },
+    )
+    _kit(root / "unnamed", {"kit.yaml": {}})
+    return root
+
+
+def _kit_pack(pack_files: dict[str, Any], include: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Turn the demo pack into one that takes its model and recipe from kit ``k``.
+
+    Parameters
+    ----------
+    pack_files : dict
+        Demo pack files.
+    include : Any
+        The ``include`` value.
+
+    Returns
+    -------
+    dict
+        Pack files without the parts the kit provides.
+    """
+    project = dict(pack_files["project.yaml"])
+    for key in ("tables", "entities", "coordinates"):
+        project.pop(key)
+    project["assets"] = {"img": {"path": "{root}/pack.zarr", "kind": "image"}}
+    project["include"] = include
+    return {"project.yaml": project}
+
+
+def test_kit_merges_under_the_pack(
+    kits: Path, pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """Kit sections, recipes and presets join the pack; the pack's own entries win."""
+    files = _kit_pack(pack_files, ["k"])
+    examples = [{"dataset": "d", "round": "R1", "cell_id": 1}]
+    files["examples.yaml"] = {"view": examples}
+    pack = load_pack(write_pack(files))
+    assert pack.project.variables == ["round", "extra"]
+    assert pack.project.assets["img"].path == "{root}/pack.zarr"
+    assert pack.project.assets["seg"].kind == "segmentation"
+    assert set(pack.recipes) == {"view"} and pack.recipes["view"].examples == examples
+    assert pack.get_preset("demo.image").kind == "image"
+    assert set(loader.available_kits()) == {"k", "unnamed"}
+
+
+def test_kit_review_fixes(
+    kits: Path, pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """Wrong types are reported, kit files are named in issues, and the first kit wins."""
+    files = _kit_pack(pack_files, ["k"])
+    files["project.yaml"]["variables"] = "round"
+    files["project.yaml"]["assets"] = ["x"]
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(files))
+    issues = "\n".join(err.value.issues)
+    assert "project.yaml: variables: Input should be a valid list" in issues
+    assert "project.yaml: assets: Input should be a valid dictionary" in issues
+    for include, message in (
+        ("k", "include: expected a list of kits"),
+        ([{"kit": "k", "recipes": [{"x": 1}]}], "recipes must be a list of recipe ids"),
+    ):
+        bad = _kit_pack(pack_files, include)
+        with pytest.raises(PackValidationError, match=re.escape(message)):
+            load_pack(write_pack(bad))
+    # A pack asset override that breaks a kit recipe: the issue names the kit's file.
+    files = _kit_pack(pack_files, ["k"])
+    files["project.yaml"]["transforms"] = {}
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(files))
+    issues = err.value.issues
+    assert any(i.startswith("kit k: recipes/view.yaml") for i in issues), issues
+    # Two kits with the same recipe: the first one's wins, as for data sections.
+    second = {**pack_files[R], "description": "second"}
+    _kit(kits / "k2", {"kit.yaml": {"id": "k2"}, "recipes/view.yaml": second})
+    first = load_pack(write_pack(_kit_pack(pack_files, ["k", "k2"])))
+    assert first.recipes["view"].description == pack_files[R]["description"]
+    # Broken and duplicate kits are skipped with a note, not a crash.
+    _kit(kits / "broken", {"kit.yaml": "id: [unclosed"})
+    _kit(kits / "dup", {"kit.yaml": {"id": "k"}})
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(_kit_pack(pack_files, ["k", "nope"])))
+    issues = "\n".join(err.value.issues)
+    assert "kits: broken/kit.yaml: invalid YAML" in issues
+    assert "kit.yaml: kit id 'k' is used twice" in issues
+    assert issues.count("is used twice") == 1
+
+
+@pytest.mark.parametrize(
+    ("include", "extra", "expected"),
+    [
+        (["nope"], {}, "unknown kit 'nope'"),
+        ([{"kit": "k", "x": 1}], {}, "include: unknown key(s) ['x']"),
+        ([{"kit": "k", "recipes": ["zz"]}], {}, "no recipe(s) ['zz'] in the kit"),
+        (["k"], {"examples.yaml": {"zz": []}}, "examples.yaml: no recipe 'zz'"),
+        (["k"], {"examples.yaml": {"view": "x"}}, "expected a list of parameter mappings"),
+    ],
+)
+def test_kit_issues(
+    kits: Path,
+    pack_files: dict[str, Any],
+    write_pack: Callable[[dict[str, Any]], Path],
+    include: Any,  # noqa: ANN401
+    extra: dict[str, Any],
+    expected: str,
+) -> None:
+    """Bad includes and examples are reported."""
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack({**_kit_pack(pack_files, include), **extra}))
+    assert any(expected in issue for issue in err.value.issues), err.value.issues
+
+
+def test_kit_requirements_and_own_problems(
+    kits: Path, pack_files: dict[str, Any], write_pack: Callable[[dict[str, Any]], Path]
+) -> None:
+    """A pack must meet the kit's discovery needs; problems inside the kit name the kit."""
+    files = _kit_pack(pack_files, [{"kit": "k", "recipes": []}])
+    files["project.yaml"]["discovery"] = {"adapter": "static", "key": "mouse", "fields": []}
+    _kit(kits / "k", {"recipes/bad.yaml": {"id": "other"}})
+    (kits / "k" / "kit.yaml").write_text(
+        (kits / "k" / "kit.yaml").read_text(encoding="utf-8") + "discovery: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(PackValidationError) as err:
+        load_pack(write_pack(files))
+    issues = "\n".join(err.value.issues)
+    assert "the kit needs discovery.key 'dataset'" in issues
+    assert "the kit needs discovery.fields ['rounds']" in issues
+    assert "kit k: kit.yaml: 'discovery' can't be set by a kit" in issues
+    assert "kit k: recipes/bad.yaml" in issues
+
+
+def test_hcr_kit_recipes_have_no_examples() -> None:
+    """The shipped HCR kit leaves examples to packs (they depend on a pack's fixtures)."""
+    kit = loader.available_kits()["aind.hcr"]
+    for path in (kit / "recipes").glob("*.yaml"):
+        assert "examples" not in yaml.safe_load(path.read_text(encoding="utf-8")), path.name

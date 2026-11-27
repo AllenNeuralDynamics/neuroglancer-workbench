@@ -1,0 +1,26 @@
+# Examples for the aind.hcr kit's recipes, on this pack's mice. Each renders offline from
+# fixtures/ and is compared with a golden snapshot (fixtures/golden/<recipe>-<n>.json).
+
+cell:
+  - {mouse: "800792", round: R2, cell_id: 4}
+
+cell_annotations:
+  - {mouse: "800792", rounds: [R1, R2], cell_ids: [1, 4, 6, 14]}
+
+cell_passport:
+  - {mouse: "800792", cell_id: 4, rounds: [R1, R2]}
+
+cell_query:
+  - {mouse: "800792", where: ["Slc17a7 >= 20"], color_by: class}
+  - {mouse: "800792", round: R2, where: ["Tac >= 1"], color_by: Tac, points: true}
+
+review_round:
+  - {mouse: "800792", round: R2, genes: [Hpse]}
+
+roi_classes:
+  - {mouse: "800792"}
+  - {mouse: "800792", round: R2, classes: [merged]}
+
+round_view:
+  - {mouse: "800792", round: R2}
+  - {mouse: "800792", round: R2, genes: [Hpse, Tac], preset: hcr.pipeline}

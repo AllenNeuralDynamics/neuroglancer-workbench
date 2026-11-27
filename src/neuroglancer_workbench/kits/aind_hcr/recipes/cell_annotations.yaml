@@ -20,5 +20,3 @@ build:
         centroid: [z, y, x]
         properties: [cell_id]
         preset: base.annotation_points
-examples:
-  - {mouse: "800792", rounds: [R1, R2], cell_ids: [1, 4, 6, 14]}

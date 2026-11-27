@@ -24,7 +24,21 @@ from .templates import entity_names, index_names, is_template, iter_strings, tem
 
 BASE_PREFIX = "base."
 BASE_PRESETS_DIR = Path(__file__).parent / "base_presets"
+KITS_DIR = Path(__file__).parents[1] / "kits"
+# project.yaml sections a kit may provide (merged under the pack's own).
+KIT_SECTIONS = (
+    "variables",
+    "defaults",
+    "domains",
+    "assets",
+    "labels",
+    "coordinates",
+    "entities",
+    "tables",
+    "transforms",
+)
 _PLAIN_NAME = re.compile(r"^[A-Za-z_]\w*$")
+_FILE_PREFIX = re.compile(r"^(?:presets|recipes|reviews)/[^:\[\s]+\.yaml")
 _M = TypeVar("_M", bound=BaseModel)
 
 
@@ -211,32 +225,175 @@ def load_pack(root: Path) -> Pack:
     """
     root = Path(root)
     issues: list[str] = []
-    project = _parse(root / "project.yaml", root, ProjectSpec, issues)
-    presets = _load_dir(root / "presets", root, PresetSpec, issues)
-    recipes = _load_dir(root / "recipes", root, RecipeSpec, issues)
-    reviews = _load_dir(root / "reviews", root, ReviewSchemaSpec, issues)
+    raw = _read_yaml(root / "project.yaml", root, issues)
+    kit_presets: dict[str, PresetSpec] = {}
+    kit_recipes: dict[str, RecipeSpec] = {}
+    kit_reviews: dict[str, ReviewSchemaSpec] = {}
+    origin: dict[str, str] = {}  # "recipes/<id>.yaml" -> kit id, for files a kit provided
+    include = [] if raw is None else raw.get("include") or []
+    if not isinstance(include, list):
+        issues.append("project.yaml: include: expected a list of kits")
+        include = []
+    for entry in include:
+        kit = _load_kit(entry, raw, issues)
+        if kit is None:
+            continue
+        raw = _merge_kit(raw, kit.data)
+        # Earlier kits win, as they do for the data sections above.
+        for kind, mine, theirs in (
+            ("presets", kit_presets, kit.presets),
+            ("recipes", kit_recipes, kit.recipes),
+            ("reviews", kit_reviews, kit.reviews),
+        ):
+            for spec_id, spec in theirs.items():
+                if spec_id not in mine:
+                    mine[spec_id] = spec
+                    origin[f"{kind}/{spec_id}.yaml"] = kit.id
+    project = None if raw is None else _validate(raw, "project.yaml", ProjectSpec, issues)
+    presets = _own(
+        kit_presets, _load_dir(root / "presets", root, PresetSpec, issues), "presets", origin
+    )
+    recipes = _own(
+        kit_recipes, _load_dir(root / "recipes", root, RecipeSpec, issues), "recipes", origin
+    )
+    reviews = _own(
+        kit_reviews, _load_dir(root / "reviews", root, ReviewSchemaSpec, issues), "reviews", origin
+    )
+    recipes = _apply_examples(root, recipes, issues)
     base = load_base_presets()
-    issues += _check_presets(presets, base)
+    checks = _check_presets(presets, base)
     if project is None:
-        raise PackValidationError(root, issues)
+        raise PackValidationError(root, list(dict.fromkeys(issues + _attribute(checks, origin))))
     pack = Pack(root, project, presets, recipes, reviews, base)
-    issues += _check_project(project)
+    checks += _check_project(project)
     for recipe in recipes.values():
-        issues += _check_recipe(recipe, pack)
+        checks += _check_recipe(recipe, pack)
     for review in reviews.values():
         for i, grid in enumerate(review.grids):
             asset = project.assets.get(grid.asset)
             if asset is None or asset.kind not in ("image", "segmentation"):
-                issues.append(
+                checks.append(
                     f"reviews/{review.id}.yaml: grids[{i}]: '{grid.asset}' is not an image "
                     "or segmentation asset"
                 )
+    issues = list(
+        dict.fromkeys(issues + _attribute(checks, origin))
+    )  # kit notes repeat per include
     if issues:
         raise PackValidationError(root, issues)
     return pack
 
 
+def _own(
+    from_kits: dict[str, _M], own: dict[str, _M], kind: str, origin: dict[str, str]
+) -> dict[str, _M]:
+    """Combine kit files with the pack's own, which replace kit files of the same id.
+
+    Parameters
+    ----------
+    from_kits : dict
+        Specs from kits.
+    own : dict
+        The pack's specs.
+    kind : str
+        Folder name (``presets``, ``recipes``, ``reviews``).
+    origin : dict
+        File -> kit id; the pack's own files are removed from it.
+
+    Returns
+    -------
+    dict
+        Combined specs.
+    """
+    for spec_id in own:
+        origin.pop(f"{kind}/{spec_id}.yaml", None)
+    return {**from_kits, **own}
+
+
+def _attribute(checks: list[str], origin: dict[str, str]) -> list[str]:
+    """Name the kit in issues about files a kit provided.
+
+    Parameters
+    ----------
+    checks : list[str]
+        Issues, each starting with a file such as ``recipes/cell.yaml``.
+    origin : dict
+        File -> kit id.
+
+    Returns
+    -------
+    list[str]
+        Issues, with ``kit <id>: `` before those from kit files.
+    """
+    out = []
+    for issue in checks:
+        match = _FILE_PREFIX.match(issue)
+        where = match.group(0) if match else ""
+        out.append(f"kit {origin[where]}: {issue}" if where in origin else issue)
+    return out
+
+
 # --- file loading ------------------------------------------------------------------------
+
+
+def _read_yaml(path: Path, root: Path, issues: list[str]) -> dict[str, Any] | None:
+    """Read a YAML mapping, recording problems instead of raising.
+
+    Parameters
+    ----------
+    path : Path
+        File to read.
+    root : Path
+        Directory used to shorten file names in messages.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    dict or None
+        The mapping, or None if the file is missing or invalid.
+    """
+    where = path.relative_to(root).as_posix()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        issues.append(f"{where}: file not found")
+        return None
+    except yaml.YAMLError as err:
+        issues.append(f"{where}: invalid YAML: {err}")
+        return None
+    if not isinstance(data, dict):
+        issues.append(f"{where}: expected a mapping at the top level")
+        return None
+    return data
+
+
+def _validate(data: dict[str, Any], where: str, model: type[_M], issues: list[str]) -> _M | None:
+    """Validate a mapping against a model, recording problems instead of raising.
+
+    Parameters
+    ----------
+    data : dict
+        Parsed YAML.
+    where : str
+        File name for messages.
+    model : type
+        Pydantic model.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    BaseModel or None
+        The model, or None if invalid.
+    """
+    try:
+        return model.model_validate(data)
+    except ValidationError as err:
+        for e in err.errors():
+            loc = ".".join(str(part) for part in e["loc"]) or "(top level)"
+            issues.append(f"{where}: {loc}: {e['msg']}")
+        return None
 
 
 def _parse(path: Path, root: Path, model: type[_M], issues: list[str]) -> _M | None:
@@ -258,25 +415,179 @@ def _parse(path: Path, root: Path, model: type[_M], issues: list[str]) -> _M | N
     BaseModel or None
         The model, or None if the file is missing or invalid.
     """
-    where = path.relative_to(root).as_posix()
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        issues.append(f"{where}: file not found")
+    data = _read_yaml(path, root, issues)
+    return (
+        None if data is None else _validate(data, path.relative_to(root).as_posix(), model, issues)
+    )
+
+
+# --- kits --------------------------------------------------------------------------------
+
+
+@dataclass
+class _Kit:
+    """A loaded kit: project sections to merge, plus presets, recipes and review schemas."""
+
+    id: str
+    data: dict[str, Any]
+    presets: dict[str, PresetSpec]
+    recipes: dict[str, RecipeSpec]
+    reviews: dict[str, ReviewSchemaSpec]
+
+
+def available_kits(issues: list[str] | None = None) -> dict[str, Path]:
+    """Kits shipped with the engine, by id; unreadable or duplicate kits are skipped.
+
+    Parameters
+    ----------
+    issues : list[str] or None
+        Gets a note for each kit skipped.
+
+    Returns
+    -------
+    dict[str, Path]
+        Kit id (from its ``kit.yaml``) -> directory.
+    """
+    out: dict[str, Path] = {}
+    problems: list[str] = []
+    for path in sorted(KITS_DIR.glob("*/kit.yaml")):
+        data = _read_yaml(path, KITS_DIR, problems)
+        if data is None:
+            continue
+        kit_id = str(data.get("id", path.parent.name))
+        if kit_id in out:
+            problems.append(f"{path.parent.name}/kit.yaml: kit id '{kit_id}' is used twice")
+            continue
+        out[kit_id] = path.parent
+    if issues is not None:
+        issues += [f"kits: {p}" for p in problems]
+    return out
+
+
+def _load_kit(entry: Any, project: dict[str, Any], issues: list[str]) -> _Kit | None:  # noqa: ANN401
+    """Load one ``include`` entry and check the pack meets the kit's requirements.
+
+    Parameters
+    ----------
+    entry : Any
+        ``"<kit id>"`` or ``{kit: <id>, recipes: [...]}`` (recipes to take; default all).
+    project : dict
+        The pack's raw ``project.yaml``.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    _Kit or None
+        The kit, or None if it can't be used.
+    """
+    spec = entry if isinstance(entry, dict) else {"kit": entry}
+    kit_id, wanted = str(spec.get("kit", "")), spec.get("recipes")
+    if set(spec) - {"kit", "recipes"}:
+        issues.append(
+            f"project.yaml: include: unknown key(s) {sorted(set(spec) - {'kit', 'recipes'})}"
+        )
         return None
-    except yaml.YAMLError as err:
-        issues.append(f"{where}: invalid YAML: {err}")
+    if wanted is not None and (
+        not isinstance(wanted, list) or not all(isinstance(w, str) for w in wanted)
+    ):
+        issues.append(f"project.yaml: include {kit_id}: recipes must be a list of recipe ids")
         return None
-    if not isinstance(data, dict):
-        issues.append(f"{where}: expected a mapping at the top level")
+    kits = available_kits(issues)
+    if kit_id not in kits:
+        issues.append(f"project.yaml: include: unknown kit '{kit_id}'; kits are {sorted(kits)}")
         return None
-    try:
-        return model.model_validate(data)
-    except ValidationError as err:
-        for e in err.errors():
-            loc = ".".join(str(part) for part in e["loc"]) or "(top level)"
-            issues.append(f"{where}: {loc}: {e['msg']}")
-        return None
+    folder = kits[kit_id]
+    kit_issues: list[str] = []
+    data = _read_yaml(folder / "kit.yaml", folder, kit_issues) or {}
+    extra = set(data) - set(KIT_SECTIONS) - {"id", "description", "requires"}
+    kit_issues += [f"kit.yaml: '{k}' can't be set by a kit" for k in sorted(extra)]
+    presets = _load_dir(folder / "presets", folder, PresetSpec, kit_issues)
+    recipes = _load_dir(folder / "recipes", folder, RecipeSpec, kit_issues)
+    reviews = _load_dir(folder / "reviews", folder, ReviewSchemaSpec, kit_issues)
+    if wanted is not None:
+        unknown = sorted(set(wanted) - set(recipes))
+        if unknown:
+            issues.append(f"project.yaml: include {kit_id}: no recipe(s) {unknown} in the kit")
+        recipes = {k: v for k, v in recipes.items() if k in wanted}
+    needs = data.get("requires") or {}
+    discovery = project.get("discovery") if isinstance(project.get("discovery"), dict) else {}
+    if needs.get("key") and discovery.get("key") != needs["key"]:
+        issues.append(
+            f"project.yaml: include {kit_id}: the kit needs discovery.key '{needs['key']}'"
+        )
+    have = discovery.get("fields") if isinstance(discovery.get("fields"), list) else []
+    missing = sorted(set(needs.get("fields", [])) - set(have))
+    if missing:
+        issues.append(f"project.yaml: include {kit_id}: the kit needs discovery.fields {missing}")
+    issues += [f"kit {kit_id}: {issue}" for issue in kit_issues]
+    return _Kit(kit_id, data, presets, recipes, reviews)
+
+
+def _merge_kit(project: dict[str, Any], kit: dict[str, Any]) -> dict[str, Any]:
+    """Merge a kit's project sections under a pack's; the pack's (and earlier kits') entries win.
+
+    A pack section of the wrong type is left as it is, for validation to report.
+
+    Parameters
+    ----------
+    project : dict
+        The pack's raw ``project.yaml`` (with earlier kits merged).
+    kit : dict
+        The kit's ``kit.yaml``.
+
+    Returns
+    -------
+    dict
+        The merged mapping.
+    """
+    out = dict(project)
+    for key in KIT_SECTIONS:
+        if key not in kit:
+            continue
+        mine = project.get(key)
+        if key == "variables":
+            if mine is None or isinstance(mine, list):
+                out[key] = list(dict.fromkeys([*kit[key], *(mine or [])]))
+        elif key == "coordinates":
+            out.setdefault(key, kit[key])
+        elif mine is None or isinstance(mine, dict):
+            out[key] = {**kit[key], **(mine or {})}
+    return out
+
+
+def _apply_examples(
+    root: Path, recipes: dict[str, RecipeSpec], issues: list[str]
+) -> dict[str, RecipeSpec]:
+    """Give recipes the examples listed in the pack's ``examples.yaml`` (for kit recipes).
+
+    Parameters
+    ----------
+    root : Path
+        Pack directory.
+    recipes : dict[str, RecipeSpec]
+        Recipes by id.
+    issues : list[str]
+        Problems are appended here.
+
+    Returns
+    -------
+    dict[str, RecipeSpec]
+        Recipes, with listed examples replacing their own.
+    """
+    path = root / "examples.yaml"
+    if not path.is_file():
+        return recipes
+    data = _read_yaml(path, root, issues) or {}
+    out = dict(recipes)
+    for recipe_id, examples in data.items():
+        if recipe_id not in out:
+            issues.append(f"examples.yaml: no recipe '{recipe_id}'")
+        elif not isinstance(examples, list) or not all(isinstance(e, dict) for e in examples):
+            issues.append(f"examples.yaml: {recipe_id}: expected a list of parameter mappings")
+        else:
+            out[recipe_id] = out[recipe_id].model_copy(update={"examples": examples})
+    return out
 
 
 def _load_dir(directory: Path, root: Path, model: type[_M], issues: list[str]) -> dict[str, _M]:

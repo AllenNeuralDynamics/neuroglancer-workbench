@@ -35,6 +35,3 @@ build:
         color_key: "{cls}"
   - block: view
     preset: hcr.overview
-examples:
-  - {mouse: "800792"}
-  - {mouse: "800792", round: R2, classes: [merged]}

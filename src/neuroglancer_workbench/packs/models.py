@@ -453,6 +453,9 @@ class ProjectSpec(StrictModel):
     aind : AindSpec
         Where the project sits in AIND's metadata (DocDB project names, subjects), for
         ``ngw project inspect --pack``.
+    include : list
+        Modality kits whose data model, presets, recipes and review schemas the pack takes
+        (``"<kit id>"`` or ``{kit, recipes}``); already merged in when the pack is loaded.
     """
 
     schema_version: Literal["0.1"]
@@ -471,6 +474,7 @@ class ProjectSpec(StrictModel):
     tables: dict[str, TableSpec] = {}
     transforms: dict[str, TransformSpec] = {}
     aind: AindSpec = AindSpec()
+    include: list[str | dict[str, Any]] = []
 
     @field_validator("assets", mode="before")
     @classmethod
