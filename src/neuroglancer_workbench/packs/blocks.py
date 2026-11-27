@@ -28,6 +28,8 @@ class BlockSpec:
         Arguments holding nested lists of steps.
     preset_kind : str or None
         Kind of preset the block's ``preset`` argument must name.
+    together : dict[str, frozenset[str]]
+        Arguments that need others alongside them.
     """
 
     required: frozenset[str] = frozenset()
@@ -35,6 +37,7 @@ class BlockSpec:
     refs: dict[str, str] = field(default_factory=dict)
     steps: frozenset[str] = frozenset()
     preset_kind: str | None = None
+    together: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def allowed(self) -> frozenset[str]:
@@ -67,9 +70,31 @@ BLOCKS: dict[str, BlockSpec] = {
     ),
     "segmentation": BlockSpec(
         required=frozenset({"asset"}),
-        optional=frozenset({"round", "select", "preset", "visible", "name", "transform"}),
-        refs={"asset": "asset", "preset": "preset", "transform": "transform"},
+        optional=frozenset({
+            "round",
+            "select",
+            "select_table",
+            "select_column",
+            "select_where",
+            "color",
+            "color_key",
+            "preset",
+            "visible",
+            "name",
+            "transform",
+        }),
+        refs={
+            "asset": "asset",
+            "preset": "preset",
+            "transform": "transform",
+            "select_table": "table",
+        },
         preset_kind="segmentation",
+        together={
+            "select_table": frozenset({"select_column"}),
+            "select_column": frozenset({"select_table"}),
+            "select_where": frozenset({"select_table"}),
+        },
     ),
     "annotations_from_table": BlockSpec(
         required=frozenset({"table", "name", "centroid"}),

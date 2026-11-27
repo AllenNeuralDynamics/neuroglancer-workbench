@@ -1,0 +1,40 @@
+id: roi_classes
+description: >
+  Cell masks grouped by the 3D ROI classifier's most likely class - one coloured layer per class
+  (good green, bad_ok/okay yellow, bad red, merged purple) over the 405 channel. Number keys
+  toggle layers, to cycle through the classes. Classes are per R1 cell id, and every round's
+  mask carries the same ids, so any round can be shown.
+requires: [tables.roi_quality]
+params:
+  mouse: {type: str}
+  round: {type: str, default: R1}
+  classes:
+    type: "list[str]"
+    default: [good, bad_ok, bad, merged]
+    description: Classes to show (good, bad_ok, bad, merged), one layer each.
+  channels: {type: "list[str]", default: ["405"], description: Wavelengths shown under the masks.}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    wavelengths: "{channels}"
+    preset: hcr.default
+    visible: true
+  - block: for_each
+    var: cls
+    in: "{classes}"
+    do:
+      - block: segmentation
+        asset: mask_l2
+        round: "{round}"
+        name: "{round} {cls}"
+        preset: hcr.roi_class
+        select_table: roi_quality
+        select_column: hcr_id
+        select_where: {class: "{cls}"}
+        color_key: "{cls}"
+  - block: view
+    preset: hcr.overview
+examples:
+  - {mouse: "800792"}
+  - {mouse: "800792", round: R2, classes: [merged]}

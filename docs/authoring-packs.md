@@ -49,7 +49,7 @@ Then open a PR and ask a project scientist to review it.
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
 | `coordinates` | `units`, `axes`, and `voxel_size` or `voxel_size_from: ome_zarr` |
 | `entities` | Addressable objects: `key`, `table`, `label_asset` (label value = id), `centroid` columns and their `centroid_axes` (default `[z, y, x]`); group entities add `members_of`, `member_key` |
-| `tables` | `{path or pending, format, columns, coordinates, description}`. `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets |
+| `tables` | `{path or pending, format, columns, computed, coordinates, description}`. `coordinates: {units: voxel, grid: {asset, level}}` says the centroid columns are voxel indices on that grid; physical units (`nm`, `um`, `mm`) need no grid. `computed` adds columns as DuckDB SQL expressions over the table (e.g. a class label from probability columns); they can be filtered on and used as entity columns. Parquet tables, and tables with computed columns, are queried with DuckDB. Paths may use `co-asset://<data asset name>/<file>` for Code Ocean data assets: they are read from a local copy, `<cache>/co-asset/<name>/<file>`, `<cache>/data-assets/<name>/<file>`, `/data/<name>/<file>` (in a capsule), or `<cache>/data-assets/<asset id>/<file>` when that folder's `data_description.json` names the asset |
 | `transforms` | `{path or pending, kind, reference, description}`. Layer blocks may only use `affine` transforms; others are documented, not rendered |
 
 **Templates:** paths use `{name}` fields that refer to variables, discovery fields or other assets.
@@ -86,7 +86,7 @@ Then open a PR and ask a project scientist to review it.
 | Block | Arguments (required in bold) |
 |---|---|
 | `image_channels` | **`asset`**, `round`, `wavelengths`, `genes`, `preset`, `visible`, `label`, `transform`, `channel_var` (default `wavelength`), `channel_label` (default `gene`) |
-| `segmentation` | **`asset`**, `round`, `select`, `preset`, `visible`, `name`, `transform` |
+| `segmentation` | **`asset`**, `round`, `select` (ids), `select_table` + `select_column` + `select_where` (ids from a table query, e.g. every cell of one class), `color` or `color_key` (a key into the preset's `colors`), `preset`, `visible`, `name`, `transform` |
 | `annotations_from_table` | **`table`**, **`name`**, **`centroid`**, `filter` (column → value or list; an empty list keeps all), `unique_by`, `centroid_axes`, `color`, `color_by` (not rendered yet), `properties` (numeric columns), `preset` |
 | `view` | `center`, `zoom_um`, `layout`, `orientation`, `preset` |
 | `panel` | **`layers`** (steps), `title`, `view`, `link` |

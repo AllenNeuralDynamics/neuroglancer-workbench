@@ -184,7 +184,7 @@ class Workbench(ReviewTools):
                 for name, e in p.entities.items()
             },
             "tables": {
-                name: {"columns": t.columns, "available": not t.pending and t.format == "csv"}
+                name: {"columns": [*t.columns, *t.computed], "available": not t.pending}
                 for name, t in p.tables.items()
             },
             "recipes": [self._recipe_info(pack, rid) for rid in pack.recipes],

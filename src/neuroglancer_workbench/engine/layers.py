@@ -373,9 +373,16 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
     if selected is None:
         selected = []
     segments = [str(s) for s in (selected if isinstance(selected, list) else [selected])]
+    name = str(c.render(args.get("name") or settings.get("name") or args["asset"]))
+    if args.get("select_table"):
+        where = c.render(args.get("select_where") or {})
+        found = c.table_values(args["select_table"], c.render(args["select_column"]), where)
+        if not found:
+            c.warn(f"{name}: no rows of table '{args['select_table']}' match {where}")
+        segments = list(dict.fromkeys([*segments, *found]))
     layer = {
         "type": "segmentation",
-        "name": str(c.render(args.get("name") or settings.get("name") or args["asset"])),
+        "name": name,
         "source": layer_source(c, args["asset"]),
         "segments": segments,
         "selectedAlpha": settings.get("selected_alpha", 0.35),
@@ -383,6 +390,10 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
         "hideSegmentZero": True,
         "visible": bool(c.render(args.get("visible", settings.get("visible", True)))),
     }
+    key = c.render(args.get("color_key"))
+    color = c.render(args.get("color")) or settings.get("colors", {}).get(str(key))
+    if color:
+        layer["segmentDefaultColor"] = color
     b.add(layer, panel)
 
 

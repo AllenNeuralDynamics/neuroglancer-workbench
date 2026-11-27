@@ -71,8 +71,13 @@ on anything new.
 - **`<mouse>_features_all.parquet`:** 112 columns per R1 cell, keyed by `hcr_id` (= `cell_id`).
   - Volume, shape, sphericity, 405 intensity, neighbours, axis profiles.
   - Computed on the level-2 grid, as `seg_xy_um` / `seg_z_um` in `<mouse>_features_meta.json` show.
-- **`<mouse>_roi_quality_proba.parquet`:** `hcr_id, p_bad, p_bad_ok, p_good, p_merged` (149,301 of 169,756 cells
-  for 800792).
+- **`<mouse>_roi_quality_proba.parquet`:** `hcr_id, p_bad, p_bad_ok, p_good, p_merged` (145,365 cells for 800792
+  in the 2026-08-28 asset; an earlier epoch had 149,301 of 169,756).
+  - The pack derives `class`, the most likely class: 800792 has 69,506 good, 21,175 bad_ok (okay), 43,384 bad and
+    11,300 merged (checked against pandas `idxmax`, 2026-11-26).
+  - Because every round's mask carries R1's ids, the classes apply in every round (`roi_classes` recipe).
+  - Read from a local copy of the asset (the shared cache's `data-assets/` folder, or `/data` in a capsule).
+    Downloading through the Code Ocean API is not wired up yet.
 
 ## Round-to-round registration
 

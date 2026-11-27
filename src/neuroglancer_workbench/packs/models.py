@@ -260,13 +260,42 @@ class TableSpec(_Locatable):
         File format of the table.
     columns : list[str]
         Columns the pack relies on; checked against the real table by the data-contract tier.
+    computed : dict[str, str]
+        Extra columns as DuckDB SQL expressions over the table's columns, e.g. a class
+        label from probability columns. They can be filtered on like real columns.
     coordinates : TableCoordinates or None
         Units and grid of the table's coordinate columns.
     """
 
     format: Literal["parquet", "csv"]
     columns: list[str] = []
+    computed: dict[str, str] = {}
     coordinates: TableCoordinates | None = None
+
+    @field_validator("computed")
+    @classmethod
+    def _column_names(cls, value: dict[str, str]) -> dict[str, str]:
+        """Require plain identifiers as computed column names.
+
+        Parameters
+        ----------
+        value : dict[str, str]
+            Name -> SQL expression.
+
+        Returns
+        -------
+        dict[str, str]
+            The value.
+
+        Raises
+        ------
+        ValueError
+            If a name isn't an identifier.
+        """
+        bad = [name for name in value if not name.isidentifier()]
+        if bad:
+            raise ValueError(f"computed column names must be identifiers: {bad}")
+        return value
 
 
 class TransformSpec(_Locatable):

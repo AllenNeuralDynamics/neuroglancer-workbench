@@ -13,8 +13,8 @@ from neuroglancer_workbench.packs import Pack
 from neuroglancer_workbench.packs.models import GridRef
 from neuroglancer_workbench.packs.templates import render
 
-from . import zarr
-from .sources import DataSource, SourceError, read_json
+from . import tables, zarr
+from .sources import DataSource, SourceError, local_file, read_json
 
 
 class EngineError(Exception):
@@ -317,6 +317,9 @@ class RenderContext:
     def table_rows(self, name: str, filters: Mapping[str, Any]) -> list[dict[str, str]]:
         """Read a table for the current variables and keep rows matching the filters.
 
+        CSV tables without computed columns are parsed in Python and cached whole; Parquet
+        tables and tables with computed columns are queried with DuckDB.
+
         Parameters
         ----------
         name : str
@@ -327,19 +330,11 @@ class RenderContext:
         Returns
         -------
         list[dict[str, str]]
-            Matching rows.
-
-        Raises
-        ------
-        EngineError
-            If the table is pending or its format isn't supported yet.
+            Matching rows, values as text.
         """
-        spec = self.project.tables[name]
-        if spec.pending:
-            raise EngineError(f"table '{name}' is pending (no published location yet)")
-        if spec.format != "csv":
-            raise EngineError(f"table '{name}': {spec.format} tables are not supported yet")
-        url = self.asset_url_for(spec.path)
+        spec, url = self._table(name)
+        if spec.format != "csv" or spec.computed:
+            return self._query(name, url, filters)
 
         def load() -> list[dict[str, str]]:
             """Read and parse the CSV.
@@ -359,6 +354,116 @@ class RenderContext:
                 keep = {str(v) for v in values}
                 rows = [r for r in rows if r.get(column) in keep]
         return rows
+
+    def table_values(self, name: str, column: str, filters: Mapping[str, Any]) -> list[str]:
+        """Distinct values of one column, for rows matching the filters (e.g. cell ids).
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+        column : str
+            Column to return.
+        filters : Mapping[str, Any]
+            Column -> value or list of values.
+
+        Returns
+        -------
+        list[str]
+            Values, as text.
+
+        Raises
+        ------
+        EngineError
+            If the column doesn't exist.
+        """
+        spec, url = self._table(name)
+        if spec.format != "csv" or spec.computed:
+            return self._query(name, url, filters, column)
+        try:
+            return list(dict.fromkeys(row[column] for row in self.table_rows(name, filters)))
+        except KeyError:
+            raise EngineError(f"table '{name}' has no column '{column}'") from None
+
+    def _table(self, name: str) -> tuple[Any, str]:
+        """Look up a readable table and its location.
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+
+        Returns
+        -------
+        tuple
+            Its spec and URL.
+
+        Raises
+        ------
+        EngineError
+            If the table is pending.
+        """
+        spec = self.project.tables[name]
+        if spec.pending:
+            raise EngineError(f"table '{name}' is pending (no published location yet)")
+        return spec, self.asset_url_for(spec.path)
+
+    def _query(
+        self, name: str, url: str, filters: Mapping[str, Any], column: str | None = None
+    ) -> Any:  # noqa: ANN401
+        """Query a table with DuckDB, memoized per filters.
+
+        Parameters
+        ----------
+        name : str
+            Table name.
+        url : str
+            Its location.
+        filters : Mapping[str, Any]
+            Column -> value or list of values.
+        column : str or None
+            Return this column's distinct values instead of rows.
+
+        Returns
+        -------
+        Any
+            Rows or values (see :func:`tables.select`).
+
+        Raises
+        ------
+        EngineError
+            If the file can't be found or the query fails.
+        """
+        spec = self.project.tables[name]
+        frozen = tuple(
+            sorted(
+                (k, tuple(map(str, v if isinstance(v, list) else [v]))) for k, v in filters.items()
+            )
+        )
+
+        def run() -> Any:  # noqa: ANN401
+            """Find the file and query it.
+
+            Returns
+            -------
+            Any
+                Rows or values.
+
+            Raises
+            ------
+            EngineError
+                If DuckDB rejects the query.
+            """
+            path = self.memo(("file", url), lambda: local_file(self.source, url))
+            try:
+                return tables.select(path, spec.format, spec.computed, filters, column)
+            except ValueError as err:
+                raise EngineError(f"table '{name}': {err}") from None
+
+        try:
+            return self.memo(("query", name, url, column, frozen), run)
+        except SourceError as err:
+            raise EngineError(f"table '{name}': {err}") from None
 
     def asset_url_for(self, template: str) -> str:
         """Render a ``project.yaml`` path template (tables, transforms).

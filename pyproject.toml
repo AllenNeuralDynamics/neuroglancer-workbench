@@ -17,6 +17,7 @@ readme = "README.md"
 version = "0.0.0"
 
 dependencies = [
+    "duckdb>=1.1",
     "numcodecs>=0.13",
     "numpy>=1.26",
     "pydantic>=2.7,<3",
