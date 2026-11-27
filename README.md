@@ -26,7 +26,8 @@ A pack is everything project-specific, and nothing else:
 
 ```
 projects/<id>/
-  project.yaml   # data model: discovery, asset templates, coordinates, entities, tables, transforms
+  project.yaml   # data model: discovery, asset templates, coordinates, entities, tables, transforms; kits to include
+  examples.yaml  # example parameters for recipes that come from kits
   CONTEXT.md     # checked dataset facts and gotchas, for people and agents
   presets/       # display presets, extending engine presets (base.image, base.segmentation, ...)
   recipes/       # declarative view recipes with typed parameters
@@ -35,7 +36,10 @@ projects/<id>/
   evals/         # agent eval cases for this project
 ```
 
-The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning.
+The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning. Its
+HCR data model, presets and recipes come from the `aind.hcr` kit
+([`src/neuroglancer_workbench/kits/aind_hcr`](src/neuroglancer_workbench/kits/aind_hcr)), which other HCR
+projects include too.
 To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (AIND metadata, what a pack holds,
 caching), then [docs/authoring-packs.md](docs/authoring-packs.md) for the file format.
 

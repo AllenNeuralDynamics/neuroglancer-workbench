@@ -151,8 +151,14 @@ Do this during onboarding, and again whenever a request is slow. Each item is a 
 When a scientist's request is slow, the agent should say so, name the likely cause from this table and propose
 the fix (a cache, a coarser level, a derived asset) rather than silently waiting.
 
-## Sharing across packs: modality kits (planned)
+## Sharing across packs: modality kits
 
 Projects on the same modality and pipeline share most of their data model. For example, P3's HCR rounds have the
-same layout as `hcr_ctl`'s. Kits will hold that shared part (assets, tables, presets, base recipes), and packs
-will include them, adding only project context.
+same layout as `hcr_ctl`'s. A **kit** holds that shared part: data-model sections, presets, recipes and review
+schemas. Packs `include` it and add only project context: discovery, context tables, extra recipes and examples.
+
+- **Shipped kits** live in `src/neuroglancer_workbench/kits/`. `aind.hcr` is the AIND HCR pipeline (fused
+  channels, level-0 and level-2 masks, cell-by-gene tables, ROI classifier, the per-cell `cells` table) with seven
+  recipes.
+- **Write a kit** when a second project shares a modality's layout. Move the shared parts out of the first pack,
+  and check that its goldens don't change.
