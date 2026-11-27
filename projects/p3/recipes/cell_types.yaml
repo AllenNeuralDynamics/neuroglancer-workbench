@@ -1,0 +1,44 @@
+id: cell_types
+description: >
+  HCR cells by cell type, one coloured mask layer per type over the 405 channel: Lamp5 pink, Vip
+  purple, Sst orange, Pvalb red, Excitatory dark grey, Unassigned light grey. Number keys toggle
+  layers. Types are per R1 cell id and every round's mask carries the same ids, so any round can
+  be shown. For subtypes, genes or ophys matches use type_query.
+requires: [tables.typed_cells]
+params:
+  mouse: {type: str}
+  round: {type: str, default: R1}
+  types:
+    type: "list[str]"
+    default: [Lamp5, Vip, Sst, Pvalb]
+    description: >
+      Cell types to show, one layer each: Lamp5, Vip, Sst, Pvalb, Excitatory (about 60,000 cells),
+      Unassigned.
+  channels: {type: "list[str]", default: ["405"], description: Wavelengths shown under the masks.}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    wavelengths: "{channels}"
+    preset: hcr.default
+    visible: true
+  - block: for_each
+    var: t
+    in: "{types}"
+    do:
+      - block: segmentation
+        asset: mask_l2
+        round: "{round}"
+        name: "{round} {t}"
+        preset: p3.cell_types
+        select_table: typed_cells
+        select_column: cell_id
+        centroid: [z, y, x]
+        select_where: {cell_type: "{t}"}
+        color_key: "{t}"
+  - block: view
+    preset: hcr.overview
+    center: selection
+examples:
+  - {mouse: "839909"}
+  - {mouse: "839909", round: R2, types: [Sst, Excitatory]}

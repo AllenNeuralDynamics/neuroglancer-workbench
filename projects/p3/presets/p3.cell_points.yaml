@@ -1,0 +1,12 @@
+﻿id: p3.cell_points
+kind: annotation
+extends: hcr.cell_points
+description: Cells as points, with the P3 cell-type colours when coloured by cell_type or subclass.
+settings:
+  colors:
+    Lamp5: "#DB7B8A"
+    Vip: "#A35BC3"
+    Sst: "#FF9900"
+    Pvalb: "#D7303A"
+    Excitatory: "#8C8C8C"
+    Unassigned: "#D9D9D9"

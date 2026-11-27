@@ -7,3 +7,6 @@ settings:
   hide_unselected: true
   meshes: false
   visible: true
+  # Above this many selected segments the layer starts hidden, with a warning: Neuroglancer
+  # must fetch every mask chunk in view regardless of the selection, so big selections are slow.
+  max_visible_segments: 5000

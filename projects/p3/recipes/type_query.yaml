@@ -1,0 +1,68 @@
+id: type_query
+description: >
+  Typed HCR cells chosen by conditions - cell type, subtype, gene spot counts, ROI class, ophys
+  match - as filled masks and/or points, optionally coloured by a column. E.g. where
+  ["subtype = Sst_Calb2", "Calb2 >= 20"] coloured by Calb2, or ["ophys_tier in high|medium"]
+  coloured by cell_type.
+requires: [tables.typed_cells]
+params:
+  mouse: {type: str}
+  round: {type: str, default: R1}
+  where:
+    type: "list[str]"
+    default: []
+    description: >
+      Conditions that must all hold, each "<column> <op> <value>" with op = != < <= > >= in
+      "not in" ("in" values separated by |). Columns: cell_id; spot counts GFP, Slc17a7, Calb2,
+      Npy, Pvalb, Gad2, Vip, Sst (all rounds' genes, whichever round is shown); roi_class (good,
+      bad_ok, bad, merged); cell_class (Excitatory, Inhibitory, Unassigned); cell_type (Lamp5, Vip,
+      Sst, Pvalb, Excitatory, Unassigned); subclass; subtype (Pvalb, Sst_Calb2, Sst_Npy, Sst_only,
+      Vip_Calb2, Vip_Npy, Vip_only, Other, Other_Npy; Other = Lamp5); ophys_tier (high, medium,
+      low; use high and medium), ophys_plane (VISp_0-2), ophys_n_sessions, ophys_matched (yes/no).
+      Empty selects every cell.
+  color_by:
+    type: str
+    default: cell_type
+    description: Column to colour by (numbers get a colour map, text one colour per value); empty for one colour.
+  colormap: {type: str, default: viridis, choices: [viridis, magma, coolwarm]}
+  masks: {type: bool, default: true, description: Show the cells as filled (level-2) masks.}
+  points: {type: bool, default: false, description: Show the cells as points at this round's centroids.}
+  max_points: {type: int, default: 5000, description: Points shown at most (a fixed sample).}
+  channels: {type: "list[str]", default: ["405"], description: Wavelengths shown under the cells.}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    wavelengths: "{channels}"
+    preset: hcr.default
+    visible: true
+  - block: segmentation
+    when: "{masks}"
+    asset: mask_l2
+    round: "{round}"
+    name: "{round} selected cells"
+    preset: p3.cell_types
+    select_table: typed_cells
+    select_column: cell_id
+    centroid: [z, y, x]          # positions, for center: selection
+    where: "{where}"
+    color_by: "{color_by}"
+    colormap: "{colormap}"
+  - block: annotations_from_table
+    when: "{points}"
+    table: typed_cells
+    name: "{round} selected points"
+    where: "{where}"
+    centroid: [z, y, x]
+    limit: "{max_points}"
+    color_by: "{color_by}"
+    colormap: "{colormap}"
+    properties: [cell_id]
+    preset: p3.cell_points
+  - block: view
+    preset: hcr.overview
+    center: selection            # e.g. the imaged FOV region for ophys matches
+examples:
+  - {mouse: "839909", where: ["subtype = Sst_Calb2", "Calb2 >= 20"], color_by: Calb2}
+  - {mouse: "839909", round: R2, where: ["ophys_tier in high|medium"], points: true}
+  - {mouse: "839909", round: R2, where: ["subclass = Sst"], color_by: subtype, points: true, masks: false}

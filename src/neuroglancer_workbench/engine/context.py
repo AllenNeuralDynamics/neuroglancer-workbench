@@ -530,7 +530,7 @@ class RenderContext:
             EngineError
                 If the SQL fails.
             """
-            digest = hashlib.sha1(spec.sql.encode())  # noqa: S324 - a cache key, not security
+            digest = hashlib.sha1(b"sorted-v2|" + spec.sql.encode())  # noqa: S324 - a cache key
             for ref, src in sorted(views.items()):
                 stat = src.path.stat()
                 digest.update(

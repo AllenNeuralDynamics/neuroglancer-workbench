@@ -1,0 +1,67 @@
+{
+  "pipeline_processing": {
+    "stitching_channels": [
+      "488",
+      "561",
+      "638"
+    ],
+    "stitching": {
+      "channel": "405"
+    },
+    "radial_correction": {
+      "channels": [
+        405,
+        488,
+        561,
+        638
+      ],
+      "workers": 8
+    }
+  },
+  "segmentation_channels": {
+    "background": null,
+    "nuclear": null
+  },
+  "spot_channels": [
+    "488",
+    "561",
+    "638"
+  ],
+  "round": 2,
+  "stitching_channels": [
+    "488",
+    "561",
+    "638"
+  ],
+  "gene_dict": {
+    "405": {
+      "gene": "Rn28s",
+      "barcode": "",
+      "fluorophore": "",
+      "wavelength": "405",
+      "round": 2
+    },
+    "488": {
+      "gene": "Calb2",
+      "barcode": "B2",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "561": {
+      "gene": "Npy",
+      "barcode": "B5",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    },
+    "638": {
+      "gene": "Pvalb",
+      "barcode": "B1",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 2
+    }
+  },
+  "s3_location": "s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/"
+}

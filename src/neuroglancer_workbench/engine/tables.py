@@ -220,7 +220,11 @@ def materialize(views: Mapping[str, Source], sql: str, out: Path) -> Path:
     tmp = out.with_name(f"{out.name}.{os.getpid()}.partial")
     target = "'" + str(tmp).replace("'", "''") + "'"
     try:
-        _run(f"COPY ({sql}) TO {target} (FORMAT parquet)", views=views)
+        # Sorted, so row order (and segment and point order) doesn't depend on DuckDB's threads.
+        _run(
+            f"COPY (SELECT * FROM ({sql}) AS d ORDER BY ALL) TO {target} (FORMAT parquet)",
+            views=views,
+        )
         os.replace(tmp, out)
     finally:
         with contextlib.suppress(OSError):

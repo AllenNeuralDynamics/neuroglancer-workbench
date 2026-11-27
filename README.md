@@ -39,7 +39,8 @@ projects/<id>/
 The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning. Its
 HCR data model, presets and recipes come from the `aind.hcr` kit
 ([`src/neuroglancer_workbench/kits/aind_hcr`](src/neuroglancer_workbench/kits/aind_hcr)), which other HCR
-projects include too.
+projects include too. [`projects/p3`](projects/p3) (OpenScope P3, mouse 839909) includes the same kit and adds
+cell types, gene counts and ophys matches from the project's public HCR release (`cell_types`, `type_query`).
 To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (AIND metadata, what a pack holds,
 caching), then [docs/authoring-packs.md](docs/authoring-packs.md) for the file format.
 

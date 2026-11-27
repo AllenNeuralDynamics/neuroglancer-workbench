@@ -851,6 +851,9 @@ def test_masks_coloured_by_column(ctx: RenderContext) -> None:
         run_steps([{**step, "color_by": "n", "colormap": "nope"}], ctx, b)
     run_steps([{**step, "where": ["n > 99"], "name": "none"}], ctx, b)
     assert ctx.warnings == ["none: no rows of table 'cells' match {'where': ['n > 99']}"]
+    run_steps([{**step, "name": "many", "max_visible": 1}, {**step, "name": "ok"}], ctx, b)
+    assert b.layers[-2]["visible"] is False and b.layers[-1]["visible"] is True
+    assert ctx.warnings[-1].startswith("many: 2 masks selected (more than 1), so the layer")
 
 
 def test_points_filtered_sampled_and_coloured(ctx: RenderContext) -> None:
@@ -1328,3 +1331,38 @@ def test_entity_points(ctx: RenderContext) -> None:
         ctx.project = project.model_copy(update={"entities": entities, "tables": tables})
         with pytest.raises(EngineError, match=message):
             ctx.entity_points("cell")
+
+
+def test_center_on_selection(ctx: RenderContext) -> None:
+    """``center: selection`` centres on the median position of selected masks and points."""
+    ctx.source.files["s3://b/r1/cells.csv"] += b"3,,,,4,c\n"  # type: ignore[attr-defined]
+    b = Builder()
+    masks = {
+        "block": "segmentation",
+        "asset": "mask",
+        "select_table": "cells",
+        "select_column": "cell_id",
+        "where": "n >= 1",
+        "centroid": ["z", "y", "x"],
+    }
+    run_steps([masks, {"block": "view", "center": "selection", "zoom_um": 50}], ctx, b)
+    assert b.layers[0]["segments"] == ["1", "2", "3"]  # cell 3 has no position but is shown
+    assert len(b.focus) == 3 and b.view["center"] == b.focus[1]
+    points = {
+        "block": "annotations_from_table",
+        "table": "cells",
+        "name": "p",
+        "centroid": ["z", "y", "x"],
+    }
+    run_steps([points], ctx, b)
+    assert len(b.layers[1]["annotations"]) == 3
+    assert ctx.notes == ["p: 1 row(s) have no position (z, y, x) and aren't shown"]
+    empty = Builder()
+    run_steps([{"block": "view", "center": "selection", "preset": "eng.view"}], ctx, empty)
+    assert "center" not in empty.view
+    panels = Builder(focus=[[1.0, 2.0, 3.0]])
+    selected = {**points, "name": "q", "filter": {"cell_id": 2}}
+    run_steps(
+        [{"block": "panel", "layers": [selected], "view": {"center": "selection"}}], ctx, panels
+    )
+    assert panels.panels[0].view["center"] == panels.focus[1]  # its own cell, not the earlier one
