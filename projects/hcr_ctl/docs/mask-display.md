@@ -75,6 +75,9 @@ quite fit, and the 99% z-waste remains. Fixing those needs new data (options 3â€
 
 ## Options for later
 
+Mesh strategies (selected cells, per-round published meshes, a 985-cell prototype) are in
+[docs/meshes.md](../../../docs/meshes.md).
+
 1. **Done:** level-2 mask for overviews, level 0 for close-ups, larger budgets (above).
 2. **Cells as precomputed annotations.** One point per cell at its per-round centroid, with properties (cell_id,
    gene counts, cell type, classifier scores), written in Neuroglancer's precomputed annotation format with a

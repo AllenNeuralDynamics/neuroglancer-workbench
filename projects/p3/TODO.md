@@ -17,4 +17,6 @@ Recipes and features discussed during onboarding (2026-11-26) and not built yet,
       table written by `p3_dev` analyses.
 - [ ] **More mice:** 843000, 842971 and 853137 have FOV-direct assets but no typed release yet; the DocDB
       discovery here works for them once they have one.
+- [ ] **Coregistered cells as meshes:** the 985 high/medium matches were meshed locally in 5 min (R1, level 2).
+      The plan for published per-round meshes and 3D recipes is in [docs/meshes.md](../../docs/meshes.md).
 - [ ] **Kit `cell_query` camera:** use `center: selection` there too (changes `hcr_ctl` goldens).
