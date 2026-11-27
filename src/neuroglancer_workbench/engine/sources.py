@@ -7,6 +7,7 @@ directory and a pack's ``fixtures/data`` directory are interchangeable.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import tempfile
@@ -51,7 +52,8 @@ def local_path(url: str) -> PurePosixPath:
     Returns
     -------
     PurePosixPath
-        ``s3/bucket/key``, ``https/host/path`` or ``co-asset/<asset name>/<file>``.
+        ``s3/bucket/key``, ``https/host/path`` or ``co-asset/<asset name>/<file>``. A query
+        string (e.g. a DocDB query) adds ``@q-<hash>`` to the file name, so queries don't collide.
 
     Raises
     ------
@@ -61,7 +63,10 @@ def local_path(url: str) -> PurePosixPath:
     parsed = urlparse(url)
     if parsed.scheme not in ("s3", "http", "https", CO_ASSET) or not parsed.netloc:
         raise SourceError(f"no local layout for {url!r}")
-    return PurePosixPath(parsed.scheme, parsed.netloc, parsed.path.lstrip("/"))
+    path = parsed.path.lstrip("/")
+    if parsed.query:
+        path += "@q-" + hashlib.sha1(parsed.query.encode()).hexdigest()[:16]  # noqa: S324
+    return PurePosixPath(parsed.scheme, parsed.netloc, path)
 
 
 def default_cache_dir(start: Path | None = None) -> Path:

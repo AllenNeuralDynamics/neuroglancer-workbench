@@ -36,9 +36,11 @@ projects/<id>/
 ```
 
 The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning.
-To write a pack for another project, see [docs/authoring-packs.md](docs/authoring-packs.md).
+To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (AIND metadata, what a pack holds,
+caching), then [docs/authoring-packs.md](docs/authoring-packs.md) for the file format.
 
 ```bash
+uv run ngw project inspect --project-name OpenScope --subject 839909   # DocDB inventory: subjects, genotypes, assets
 uv run ngw project init my_project --name "My project"   # skeleton that already validates
 uv run ngw project validate                              # contract tier 1 for every pack
 uv run ngw project list                                  # packs, recipes and their status

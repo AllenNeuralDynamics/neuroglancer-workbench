@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-ADAPTERS = frozenset({"ophys_mfish_catalog", "static"})
+ADAPTERS = frozenset({"ophys_mfish_catalog", "aind_docdb", "static"})
 
 
 @dataclass(frozen=True)

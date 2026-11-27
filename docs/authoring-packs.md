@@ -1,12 +1,13 @@
 # Authoring a project pack
 
 This guide is for **scientists** writing a pack for their project, and for the **coding agent** helping them. Point
-your agent at this file and at the pack's `CONTEXT.md`.
+your agent at this file and at the pack's `CONTEXT.md`. Start with [onboarding.md](onboarding.md): AIND metadata,
+what a pack must hold, and where caching pays off.
 
 ## Principles
 
 1. **Facts, not guesses.** Every path, axis, voxel size and column in a pack must be checked against a real
-   dataset. Record what you checked, and when, in `CONTEXT.md`. (`ngw project inspect` will automate this.)
+   dataset. Record what you checked, and when, in `CONTEXT.md`. `ngw project inspect` lists what DocDB holds.
    Verify coordinates by sampling the data: a centroid should land inside its own label in the mask.
    Column names alone aren't enough. In the HCR data, `*_centroid` columns look right but don't index the masks.
 2. **Resolve through discovery.** Asset paths are templates over a discovery record (e.g. the dataset catalog), so
@@ -21,6 +22,7 @@ your agent at this file and at the pack's `CONTEXT.md`.
 ## Workflow
 
 ```bash
+uv run ngw project inspect --project-name OpenScope --subject 839909   # what DocDB holds (see onboarding.md)
 uv run ngw project init my_project --name "My project"
 # 1. Fill in project.yaml and CONTEXT.md from real assets (list buckets, read zarr metadata, open tables)
 # 2. Add presets/, recipes/ and reviews/
@@ -43,7 +45,8 @@ Then open a PR and ask a project scientist to review it.
 | `id`, `name`, `description`, `owners` | Identity; `id` is a lowercase slug and the directory name |
 | `variables` | Names templates may use besides discovery fields (e.g. `round`, `wavelength`) |
 | `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
-| `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`) |
+| `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog`, `aind_docdb` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`). `aind_docdb` options: `fields` maps each record field to `{pattern, number_by, label}` (a regex over the subject's DocDB asset names, `{key}` = subject; with `number_by` a named group, matches are numbered in order, e.g. `label: "R{n}"`; the name that sorts last, i.e. the newest processing, wins), `pin` (field → name, or field → {label: name}) and `filter` (an extra DocDB filter) |
+| `aind` | `project_names` (DocDB `data_description.project_name`), `subjects`, `modalities`: where the project sits in AIND metadata; `ngw project inspect --pack <id>` rereads it |
 | `domains` | Variable → where its values come from, so recipes can say "all rounds" or "all channels": `{discovery: <field>}` (keys of a record field) or `{asset: <json asset>, json_path}` (keys of a JSON object) |
 | `assets` | Name → `{path, kind, format, voxel_size or grid, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other`. Use `grid: {asset, level}` when a store has no OME metadata and its spacing varies by dataset ("same grid as level N of that asset") |
 | `labels` | Display labels read from a `json` asset, e.g. gene names: `{asset, json_path}` |
@@ -126,8 +129,11 @@ Then open a PR and ask a project scientist to review it.
 ```bash
 uv run ngw project fetch-fixture my_project s3://bucket/key.json https://host/record.json
 uv run ngw project fetch-fixture my_project s3://bucket/cells.csv --rows cell_id=1,2,3   # keep a few rows
+uv run ngw project fetch-fixture my_project --discover 839909   # record discovery reads (e.g. DocDB queries)
 uv run ngw recipe render my_project overview -p dataset=... --offline   # what tier 2 will see
 ```
+
+URLs with a query string (DocDB queries) are stored with `@q-<hash>` appended to the file name.
 
 A file missing from the fixtures fails the render, and the message names the URL to fetch. The exception is
 auto-contrast: a channel without fixture chunks falls back to the preset's `fallback_range`, with a warning.

@@ -1,8 +1,16 @@
 # Cell Types & Learning — multi-round HCR: dataset context
 
 Facts for recipe authors (people and coding agents). Each was checked against real assets on
-2026-11-25 (mice 800792, 839909, 767022). Re-check with `ngw project inspect` (planned) before relying
+2026-11-25 (mice 800792, 839909, 767022). Re-check with `ngw project inspect --pack hcr_ctl` before relying
 on anything new.
+
+## Subject and project
+
+- **DocDB project:** `Learning mFISH-V1omFISH` (82 of 800792's 348 records have no project name).
+- **800792 genotype:** `Slc32a1-IRES-Cre/wt;Oi1(TIT2L-jGCaMP8s-WPRE-ICL-IRES-tTA2)/wt`, so GCaMP is in
+  inhibitory neurons only. HCR labels every cell by gene regardless.
+- **Curated rounds:** DocDB holds 31 processed HCR records for 800792's six rounds. Five rounds have later
+  reprocessings than the catalog's choices, so this pack keeps catalog discovery (checked 2026-11-26).
 
 ## Datasets and locations
 

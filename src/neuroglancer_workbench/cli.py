@@ -22,6 +22,7 @@ from neuroglancer_workbench.engine import (
     default_cache_dir,
     render_recipe,
 )
+from neuroglancer_workbench.engine.discovery import discover
 from neuroglancer_workbench.engine.sources import local_path
 from neuroglancer_workbench.packs import PackValidationError, discover_packs, load_pack
 from neuroglancer_workbench.packs.models import SLUG_PATTERN
@@ -43,12 +44,12 @@ schema_version: "0.1"
 id: {id}
 name: {name}
 description: >
-  TODO: what the project is and what data it holds. Run `ngw project inspect` (planned)
-  on a real dataset and write down facts here, not guesses.
+  TODO: what the project is and what data it holds. Run `ngw project inspect` on the
+  project or its subjects and write down facts here, not guesses.
 owners: []
 variables: []
 discovery:
-  adapter: static        # TODO: how datasets are enumerated (catalog, S3 prefix, DocDB, ...)
+  adapter: static        # TODO: ophys_mfish_catalog, aind_docdb or static
   key: dataset
   fields: []
 assets: {{}}
@@ -602,6 +603,42 @@ def _view(args: argparse.Namespace) -> int:
     return 0
 
 
+def _inspect(args: argparse.Namespace) -> int:
+    """Summarize what DocDB holds for a project or subjects.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``project inspect`` arguments.
+
+    Returns
+    -------
+    int
+        0 on success, 1 if DocDB can't be read, 2 without a project or subject.
+    """
+    from neuroglancer_workbench import onboarding  # noqa: PLC0415
+
+    projects, subjects = list(args.project_name), list(args.subject)
+    if args.pack:
+        try:
+            aind = load_pack(_pack_root(args)).project.aind
+        except PackValidationError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        projects += aind.project_names
+        subjects += aind.subjects
+    try:
+        summary = onboarding.inventory(HttpSource(default_cache_dir()), projects, subjects)
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    except SourceError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(json.dumps(summary, indent=1) if args.json else onboarding.markdown(summary, args.names))
+    return 0
+
+
 def _fetch_fixture(args: argparse.Namespace) -> int:
     """Copy remote files into a pack's fixtures, optionally keeping only some CSV rows.
 
@@ -617,11 +654,45 @@ def _fetch_fixture(args: argparse.Namespace) -> int:
     """
     root = _pack_root(args) / "fixtures" / "data"
     source = HttpSource(default_cache_dir())
+    urls = list(args.urls)
+    if args.discover:
+        # Record what the pack's discovery reads (e.g. DocDB queries), to replay offline.
+        seen: list[str] = []
+
+        class Recorder:
+            """Pass reads through, noting each URL."""
+
+            def read_bytes(self, url: str) -> bytes:
+                """Read and note a URL.
+
+                Parameters
+                ----------
+                url : str
+                    URL.
+
+                Returns
+                -------
+                bytes
+                    Content.
+                """
+                seen.append(url)
+                return source.read_bytes(url)
+
+        try:
+            spec = load_pack(_pack_root(args)).project.discovery
+            discover(Recorder(), spec, args.discover)
+        except (PackValidationError, SourceError) as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        urls += seen
+    if not urls:
+        print("error: give URLs or --discover KEY", file=sys.stderr)
+        return 2
     keep = None
     if args.rows:
         column, _, values = args.rows.partition("=")
         keep = (column, {v.strip() for v in values.split(",")})
-    for url in args.urls:
+    for url in urls:
         try:
             data = source.read_bytes(url)
             target = root / local_path(url)
@@ -671,10 +742,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     fetch = commands.add_parser("fetch-fixture", help="copy remote files into a pack's fixtures")
     fetch.add_argument("pack", help="pack id or directory")
-    fetch.add_argument("urls", nargs="+", help="s3:// or https:// URLs")
+    fetch.add_argument("urls", nargs="*", help="s3:// or https:// URLs")
+    fetch.add_argument("--discover", metavar="KEY", help="also record discovery reads for KEY")
     fetch.add_argument("--rows", help="for CSVs, keep only rows where column=v1,v2,…")
     fetch.add_argument("--dir", default="projects", help="directory holding packs")
     fetch.set_defaults(func=_fetch_fixture)
+
+    inspect = commands.add_parser(
+        "inspect", help="summarize DocDB records of a project or subjects (onboarding)"
+    )
+    inspect.add_argument(
+        "--project-name",
+        action="append",
+        default=[],
+        help="data_description.project_name, e.g. OpenScope (repeatable)",
+    )
+    inspect.add_argument("--subject", action="append", default=[], help="subject id (repeatable)")
+    inspect.add_argument("--pack", help="use a pack's aind.project_names and aind.subjects")
+    inspect.add_argument("--dir", default="projects", help="directory holding packs")
+    inspect.add_argument("--names", action="store_true", help="list every asset name")
+    inspect.add_argument("--json", action="store_true", help="print the full summary as JSON")
+    inspect.set_defaults(func=_inspect)
 
     recipe = groups.add_parser("recipe", help="render view recipes")
     recipe_cmds = recipe.add_subparsers(dest="command", required=True)
