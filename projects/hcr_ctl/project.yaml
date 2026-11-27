@@ -8,6 +8,10 @@ description: >
   (R1's label) identifies the same cell in every round. Per-round centroids come from each
   round's cell-by-gene table.
 owners: ["@mattjdavis"]
+aind:
+  project_names: [Learning mFISH-V1omFISH]   # DocDB data_description.project_name (some 800792 records have none)
+  subjects: ["800792"]
+  modalities: [SPIM]
 variables: [round, wavelength]
 defaults:
   wavelength: "405"            # reference channel for grid lookups (registration uses 405)

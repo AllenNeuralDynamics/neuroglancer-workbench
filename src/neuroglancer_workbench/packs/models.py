@@ -395,6 +395,24 @@ class EntitySpec(StrictModel):
         return self
 
 
+class AindSpec(StrictModel):
+    """The project's place in AIND metadata.
+
+    Attributes
+    ----------
+    project_names : list[str]
+        ``data_description.project_name`` values of its assets in DocDB (e.g. ``OpenScope``).
+    subjects : list[str]
+        Subject ids the pack covers.
+    modalities : list[str]
+        Modality abbreviations it displays (e.g. ``SPIM``, ``pophys``).
+    """
+
+    project_names: list[str] = []
+    subjects: list[str] = []
+    modalities: list[str] = []
+
+
 class ProjectSpec(StrictModel):
     """The ``project.yaml`` of a pack: the data model recipes rely on.
 
@@ -432,6 +450,9 @@ class ProjectSpec(StrictModel):
         Tabular inputs.
     transforms : dict[str, TransformSpec]
         Spatial transforms.
+    aind : AindSpec
+        Where the project sits in AIND's metadata (DocDB project names, subjects), for
+        ``ngw project inspect --pack``.
     """
 
     schema_version: Literal["0.1"]
@@ -449,6 +470,7 @@ class ProjectSpec(StrictModel):
     entities: dict[str, EntitySpec] = {}
     tables: dict[str, TableSpec] = {}
     transforms: dict[str, TransformSpec] = {}
+    aind: AindSpec = AindSpec()
 
     @field_validator("assets", mode="before")
     @classmethod
