@@ -56,14 +56,14 @@
      "9251": "#D9D9D9"
     },
     "segments": [
-     "7225",
      "5388",
-     "35524",
      "5413",
-     "9251",
-     "80767",
      "5672",
-     "5869"
+     "5869",
+     "7225",
+     "9251",
+     "35524",
+     "80767"
     ],
     "selectedAlpha": 0.45,
     "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/cell_body_segmentation/segmentation_mask_orig_res.zarr",
