@@ -851,6 +851,9 @@ def test_masks_coloured_by_column(ctx: RenderContext) -> None:
         run_steps([{**step, "color_by": "n", "colormap": "nope"}], ctx, b)
     run_steps([{**step, "where": ["n > 99"], "name": "none"}], ctx, b)
     assert ctx.warnings == ["none: no rows of table 'cells' match {'where': ['n > 99']}"]
+    run_steps([{**step, "name": "many", "max_visible": 1}, {**step, "name": "ok"}], ctx, b)
+    assert b.layers[-2]["visible"] is False and b.layers[-1]["visible"] is True
+    assert ctx.warnings[-1].startswith("many: 2 masks selected (more than 1), so the layer")
 
 
 def test_points_filtered_sampled_and_coloured(ctx: RenderContext) -> None:

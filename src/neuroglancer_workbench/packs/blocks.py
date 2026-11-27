@@ -89,6 +89,7 @@ BLOCKS: dict[str, BlockSpec] = {
             "transform",
             "centroid",
             "centroid_axes",
+            "max_visible",
         }),
         refs={
             "asset": "asset",

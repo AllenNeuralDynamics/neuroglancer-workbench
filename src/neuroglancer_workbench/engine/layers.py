@@ -548,6 +548,14 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
         layer["segmentDefaultColor"] = color
     if segment_colors:
         layer["segmentColors"] = segment_colors
+    limit = c.render(args.get("max_visible", settings.get("max_visible_segments")))
+    if limit not in (None, "") and layer["visible"] and len(segments) > int(limit):
+        layer["visible"] = False
+        c.warn(
+            f"{name}: {len(segments):,} masks selected (more than {int(limit):,}), so the layer "
+            "starts hidden: drawing them loads slowly. Turn it on when zoomed in, show points, "
+            "or narrow the selection."
+        )
     b.add(layer, panel)
 
 
