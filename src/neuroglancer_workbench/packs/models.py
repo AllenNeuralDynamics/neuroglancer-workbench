@@ -256,8 +256,8 @@ class TableSpec(_Locatable):
 
     Attributes
     ----------
-    format : str
-        File format of the table (ignored for ``sql`` tables).
+    format : str or None
+        File format of the table; required with ``path`` (unused for ``sql`` tables).
     sql : str or None
         Derive the table from other tables with a DuckDB query instead of reading a file,
         e.g. one row per cell with a spot-count column per gene. Other tables are referenced
@@ -271,7 +271,7 @@ class TableSpec(_Locatable):
         Units and grid of the table's coordinate columns.
     """
 
-    format: Literal["parquet", "csv"] = "parquet"
+    format: Literal["parquet", "csv"] | None = None
     sql: str | None = None
     columns: list[str] = []
     computed: dict[str, str] = {}
@@ -279,7 +279,7 @@ class TableSpec(_Locatable):
 
     @model_validator(mode="after")
     def _path_unless_pending(self) -> TableSpec:
-        """Require exactly one of ``path`` and ``sql``, unless the table is pending.
+        """Require exactly one of ``path`` and ``sql`` unless pending, and a format with a path.
 
         Returns
         -------
@@ -289,8 +289,10 @@ class TableSpec(_Locatable):
         Raises
         ------
         ValueError
-            If neither or both are given.
+            If neither or both are given, or a path has no format.
         """
+        if self.path and not self.format:
+            raise ValueError("give the table's format (parquet or csv)")
         if self.pending:
             return self
         if not self.path and not self.sql:

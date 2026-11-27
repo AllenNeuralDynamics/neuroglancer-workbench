@@ -172,11 +172,17 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
         "tables.d.sql: refers to no other table",
     ),
     (lambda f: _set(f, f"{P}|tables.d", {"columns": ["a"]}), "give a path or sql"),
+    (lambda f: _set(f, f"{P}|tables.d", {"path": "{root}/d.csv"}), "give the table's format"),
     (
         lambda f: _set(f, f"{P}|transforms.d", {"kind": "affine", "reference": "img"}),
         "give a path, or mark the input",
     ),
-    (lambda f: _set(f, f"{P}|tables.d", {"sql": "SELECT * FROM cells", "path": "x"}), "not both"),
+    (
+        lambda f: _set(
+            f, f"{P}|tables.d", {"sql": "SELECT * FROM cells", "path": "x", "format": "csv"}
+        ),
+        "not both",
+    ),
     (
         lambda f: f[P]["tables"].update({
             "d": {"sql": "SELECT * FROM cells"},

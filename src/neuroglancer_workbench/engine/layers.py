@@ -717,10 +717,11 @@ def annotations_from_table(
     conditions = _conditions(ctx, args)
     limit = ctx.render(args.get("limit"))
     limit = int(limit) if limit not in (None, "") else None
+    unique = ctx.render(args.get("unique_by") or [])
     if conditions or limit is not None:
-        rows = ctx.table_rows(
-            table, filters, conditions, limit=None if limit is None else limit + 1
-        )
+        # With unique_by, several rows make one point, so the limit applies after de-duplication.
+        pushed = None if limit is None or unique else limit + 1
+        rows = ctx.table_rows(table, filters, conditions, limit=pushed)
     else:
         rows = ctx.table_rows(table, filters)
     for column, wanted in filters.items():
@@ -731,7 +732,6 @@ def annotations_from_table(
         ]
         if missing:
             ctx.warn(f"{name}: {column} {missing} not in table '{table}'")
-    unique = ctx.render(args.get("unique_by") or [])
     if unique:
         seen, kept = set(), []
         for row in rows:

@@ -877,6 +877,39 @@ def test_points_filtered_sampled_and_coloured(ctx: RenderContext) -> None:
     run_steps([{**step, "where": "n > 99", "color_by": "", "limit": ""}], ctx, b)
     assert b.layers[1]["annotations"] == [] and "prop_color" not in b.layers[1]["shader"]
     assert ctx.warnings == ["p: no rows of table 'cells' match ['n > 99']"]
+    # Cell 1 has two rows: the limit counts points (unique cells), not rows, so it isn't pushed
+    # into the query, where a sample of rows could be one cell's duplicates.
+    per_cell = {**step, "color_by": "", "unique_by": ["cell_id"], "name": "u"}
+    limits: list[int | None] = []
+    query = ctx.table_rows
+
+    def spy(*a: Any, limit: int | None = None, **kw: Any) -> list[dict[str, str]]:  # noqa: ANN401
+        """Record the pushed-down limit.
+
+        Parameters
+        ----------
+        *a : Any
+            Positional arguments.
+        limit : int or None
+            Row limit.
+        **kw : Any
+            Keyword arguments.
+
+        Returns
+        -------
+        list[dict[str, str]]
+            Rows.
+        """
+        limits.append(limit)
+        return query(*a, limit=limit, **kw)
+
+    ctx.table_rows = spy  # type: ignore[method-assign]
+    run_steps([{**per_cell, "limit": 2}, {**per_cell, "limit": 1}], ctx, b)
+    assert limits == [None, None]
+    assert [len(layer["annotations"]) for layer in b.layers[2:]] == [2, 1]
+    assert ctx.notes[-1] == "u: showing a fixed sample of 1 points; raise the limit for more"
+    assert [len(layer["annotations"]) for layer in b.layers[2:]] == [2, 1]
+    assert ctx.notes[-1] == "u: showing a fixed sample of 1 points; raise the limit for more"
 
 
 def test_color_helpers() -> None:
