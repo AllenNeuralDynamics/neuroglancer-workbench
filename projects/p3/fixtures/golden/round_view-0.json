@@ -1,0 +1,120 @@
+{
+ "state": {
+  "dimensions": {
+   "c": [
+    1,
+    ""
+   ],
+   "t": [
+    0.001,
+    "s"
+   ],
+   "x": [
+    1e-06,
+    "m"
+   ],
+   "y": [
+    1e-06,
+    "m"
+   ],
+   "z": [
+    1e-06,
+    "m"
+   ]
+  },
+  "gpuMemoryLimit": 2000000000,
+  "layers": [
+   {
+    "blend": "additive",
+    "name": "R2 Rn28s (405)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       900
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/image_tile_fusing/fused/channel_405.zarr",
+    "type": "image",
+    "visible": false
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Calb2 (488)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#2E8B57\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/image_tile_fusing/fused/channel_488.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Npy (561)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#3F78BF\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/image_tile_fusing/fused/channel_561.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Pvalb (638)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#8A63B8\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/image_tile_fusing/fused/channel_638.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "hideSegmentZero": true,
+    "name": "R2 cells",
+    "notSelectedAlpha": 0.0,
+    "segments": [],
+    "selectedAlpha": 0.3,
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+    "type": "segmentation",
+    "visible": false
+   }
+  ],
+  "layout": "xy",
+  "position": [
+   1135.3425005183362,
+   1133.2595280913115,
+   641.5,
+   0.5,
+   0.5
+  ],
+  "showAxisLines": false,
+  "showDefaultAnnotations": false,
+  "showScaleBar": true,
+  "systemMemoryLimit": 4000000000
+ },
+ "warnings": []
+}

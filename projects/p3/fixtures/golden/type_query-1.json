@@ -1,0 +1,229 @@
+{
+ "state": {
+  "dimensions": {
+   "c": [
+    1,
+    ""
+   ],
+   "t": [
+    0.001,
+    "s"
+   ],
+   "x": [
+    1e-06,
+    "m"
+   ],
+   "y": [
+    1e-06,
+    "m"
+   ],
+   "z": [
+    1e-06,
+    "m"
+   ]
+  },
+  "gpuMemoryLimit": 2000000000,
+  "layers": [
+   {
+    "blend": "additive",
+    "name": "R2 Rn28s (405)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       900
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/image_tile_fusing/fused/channel_405.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "hideSegmentZero": true,
+    "name": "R2 selected cells",
+    "notSelectedAlpha": 0.0,
+    "segmentColors": {
+     "35524": "#D7303A",
+     "5388": "#8C8C8C",
+     "5413": "#DB7B8A",
+     "5672": "#A35BC3",
+     "5869": "#FF9900",
+     "7225": "#A35BC3",
+     "80767": "#FF9900",
+     "9251": "#D9D9D9"
+    },
+    "segments": [
+     "7225",
+     "5388",
+     "35524",
+     "5413",
+     "9251",
+     "80767",
+     "5672",
+     "5869"
+    ],
+    "selectedAlpha": 0.45,
+    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+    "type": "segmentation",
+    "visible": true
+   },
+   {
+    "annotationColor": "#ffd400",
+    "annotationProperties": [
+     {
+      "id": "cell_id",
+      "type": "float32"
+     },
+     {
+      "id": "color",
+      "type": "rgb"
+     }
+    ],
+    "annotations": [
+     {
+      "id": "0",
+      "point": [
+       1388.8524976662359,
+       876.6863361977872,
+       324.5
+      ],
+      "props": [
+       5869.0,
+       "#FF9900"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "1",
+      "point": [
+       1446.4405588839802,
+       1262.4038185668485,
+       672.5
+      ],
+      "props": [
+       35524.0,
+       "#D7303A"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "2",
+      "point": [
+       1436.6383356979811,
+       697.7957630533051,
+       972.5
+      ],
+      "props": [
+       80767.0,
+       "#FF9900"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "3",
+      "point": [
+       929.8633969818319,
+       1399.1448320115348,
+       297.5
+      ],
+      "props": [
+       5388.0,
+       "#8C8C8C"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "4",
+      "point": [
+       1354.2996609355894,
+       1074.4461889753175,
+       306.5
+      ],
+      "props": [
+       5413.0,
+       "#DB7B8A"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "5",
+      "point": [
+       896.7808937290852,
+       1311.9050456561436,
+       385.5
+      ],
+      "props": [
+       9251.0,
+       "#D9D9D9"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "6",
+      "point": [
+       1159.7255306935087,
+       1013.9174608017735,
+       366.0
+      ],
+      "props": [
+       7225.0,
+       "#A35BC3"
+      ],
+      "type": "point"
+     },
+     {
+      "id": "7",
+      "point": [
+       1202.2426737627795,
+       1170.7530317777578,
+       316.0
+      ],
+      "props": [
+       5672.0,
+       "#A35BC3"
+      ],
+      "type": "point"
+     }
+    ],
+    "name": "R2 selected points",
+    "shader": "void main() {\n  setColor(prop_color());\n  setPointMarkerSize(8.0);\n}",
+    "source": {
+     "transform": {
+      "outputDimensions": {
+       "x": [
+        1e-06,
+        "m"
+       ],
+       "y": [
+        1e-06,
+        "m"
+       ],
+       "z": [
+        1e-06,
+        "m"
+       ]
+      }
+     },
+     "url": "local://annotations"
+    },
+    "type": "annotation"
+   }
+  ],
+  "layout": "xy",
+  "position": [
+   1278.2711673491845,
+   1122.5996103765376,
+   345.25,
+   0.5,
+   0.5
+  ],
+  "showAxisLines": false,
+  "showDefaultAnnotations": false,
+  "showScaleBar": true,
+  "systemMemoryLimit": 4000000000
+ },
+ "warnings": []
+}

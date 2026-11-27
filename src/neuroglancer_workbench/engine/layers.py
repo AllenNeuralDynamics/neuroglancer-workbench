@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -73,6 +74,8 @@ class Builder:
         Review layers: ``layer`` name, ``schema`` id and the ``variables`` it was made with.
     default_center : list[float] or None
         Centre of the first image volume, used when nothing else sets the camera.
+    focus : list[list[float]]
+        Positions (x, y, z in µm) of selected cells, for ``view`` ``center: selection``.
     """
 
     layers: list[dict[str, Any]] = field(default_factory=list)
@@ -81,6 +84,7 @@ class Builder:
     layout: dict[str, Any] | None = None
     reviews: list[dict[str, Any]] = field(default_factory=list)
     default_center: list[float] | None = None
+    focus: list[list[float]] = field(default_factory=list)
 
     def add(self, layer: dict[str, Any], panel: Panel | None) -> None:
         """Add a layer, keeping names unique, and attach it to a panel.
@@ -519,6 +523,15 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
             criteria = {**where, **({"where": conditions} if conditions else {})}
             c.warn(f"{name}: no rows of table '{table}' match {criteria}")
         segments = list(dict.fromkeys([*segments, *found]))
+        centroid = c.render(args.get("centroid") or [])
+        if centroid and found:
+            axes = c.render(args.get("centroid_axes", ["z", "y", "x"]))
+            cols = [_column(c, table, str(x)) for x in centroid]
+            fields = [_column(c, table, id_column), *cols]
+            for row in c.table_rows(table, where, conditions, fields):
+                if all(row[x] != "" for x in cols):
+                    p = c.table_point_um(table, row, cols, axes)
+                    b.focus.append([p["x"], p["y"], p["z"]])
     layer = {
         "type": "segmentation",
         "name": name,
@@ -538,17 +551,25 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
     b.add(layer, panel)
 
 
-def _apply_view(spec: dict[str, Any], ctx: RenderContext, target: dict[str, Any]) -> None:
+def _apply_view(
+    spec: dict[str, Any],
+    ctx: RenderContext,
+    target: dict[str, Any],
+    focus: list[list[float]] | None = None,
+) -> None:
     """Merge a view preset and explicit view settings into ``target``.
 
     Parameters
     ----------
     spec : dict
-        ``center``, ``zoom_um``, ``layout``, ``orientation``, ``preset``.
+        ``center``, ``zoom_um``, ``layout``, ``orientation``, ``preset``. ``center:
+        selection`` centres on the median position of the selected cells.
     ctx : RenderContext
         Current context.
     target : dict
         Panel or builder view to update.
+    focus : list or None
+        Positions (x, y, z in µm) of what the blocks selected, for ``center: selection``.
     """
     settings = ctx.pack.resolve_preset(ctx.render(spec.get("preset", "base.view")))
     target.update({k: v for k, v in settings.items() if k not in ("center",)})
@@ -557,6 +578,11 @@ def _apply_view(spec: dict[str, Any], ctx: RenderContext, target: dict[str, Any]
     for key in ("center", "zoom_um", "layout"):
         if key in spec:
             target[key] = ctx.render(spec[key])
+    if target.get("center") == "selection":
+        if focus:
+            target["center"] = [statistics.median(p[i] for p in focus) for i in range(3)]
+        else:
+            del target["center"]  # nothing selected with a position: the volume centre
 
 
 def view(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | None) -> None:
@@ -573,7 +599,7 @@ def view(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Panel | No
     panel : Panel or None
         Target panel.
     """
-    _apply_view(args, ctx, panel.view if panel is not None else b.view)
+    _apply_view(args, ctx, panel.view if panel is not None else b.view, b.focus)
 
 
 def panel(args: dict[str, Any], ctx: RenderContext, b: Builder, current: Panel | None) -> None:
@@ -600,7 +626,7 @@ def panel(args: dict[str, Any], ctx: RenderContext, b: Builder, current: Panel |
     p = Panel(title=ctx.render(args.get("title")), link=ctx.render(args.get("link") or {}))
     run_steps(args["layers"], ctx, b, p)
     if "view" in args:
-        _apply_view(args["view"], ctx, p.view)
+        _apply_view(args["view"], ctx, p.view, b.focus)
     b.panels.append(p)
 
 
@@ -760,7 +786,11 @@ def annotations_from_table(
         values = [r.get(column, "") for r in rows]
         point_colors = _colorize(ctx, values, args, settings, name, population)
     annotations = []
+    unplaced = 0
     for i, row in enumerate(rows):
+        if any(row.get(c, "") == "" for c in columns):
+            unplaced += 1  # e.g. a cell with no spots, so no centroid, in this round
+            continue
         point = ctx.table_point_um(table, row, columns, axes)
         try:
             values: list[Any] = [float(row[p]) for p in props]
@@ -774,6 +804,10 @@ def annotations_from_table(
             "point": [point["x"], point["y"], point["z"]],
             "props": values,
         })
+    if unplaced:
+        where = ", ".join(columns)
+        ctx.note(f"{name}: {unplaced} row(s) have no position ({where}) and aren't shown")
+    b.focus += [a["point"] for a in annotations]
     size = float(settings.get("point_size", 6))
     properties = [{"id": p, "type": "float32"} for p in props]
     if point_colors:

@@ -87,6 +87,8 @@ BLOCKS: dict[str, BlockSpec] = {
             "visible",
             "name",
             "transform",
+            "centroid",
+            "centroid_axes",
         }),
         refs={
             "asset": "asset",
@@ -100,6 +102,7 @@ BLOCKS: dict[str, BlockSpec] = {
             "select_column": frozenset({"select_table"}),
             "select_where": frozenset({"select_table"}),
             "where": frozenset({"select_table"}),
+            "centroid": frozenset({"select_table"}),
             "color_by": frozenset({"select_table"}),
         },
     ),

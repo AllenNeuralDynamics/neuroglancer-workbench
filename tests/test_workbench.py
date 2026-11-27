@@ -183,7 +183,7 @@ def wb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Workbench:
 
 def test_projects(wb: Workbench, tmp_path: Path) -> None:
     """Packs are listed and described; unknown and invalid packs are explained."""
-    assert [p["id"] for p in wb.list_projects()] == ["hcr_ctl"]
+    assert [p["id"] for p in wb.list_projects()] == ["hcr_ctl", "p3"]
     info = wb.describe_project("hcr_ctl")
     assert info["dataset_key"] == "mouse"
     assert info["tables"]["cell_centroids"]["available"] is True
@@ -197,7 +197,7 @@ def test_projects(wb: Workbench, tmp_path: Path) -> None:
     assert passport["example"]["cell_id"] == 4
     round_view = next(r for r in info["recipes"] if r["id"] == "round_view")
     assert round_view["params"]["preset"]["choices"] == ["hcr.default", "hcr.pipeline"]
-    with pytest.raises(WorkbenchError, match=r"known projects: \['hcr_ctl'\]"):
+    with pytest.raises(WorkbenchError, match=r"known projects: \['hcr_ctl', 'p3'\]"):
         wb.pack("nope")
     files = minimal_files()
     files["recipes/view.yaml"]["id"] = "other"
