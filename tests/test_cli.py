@@ -152,8 +152,8 @@ def test_properties_build_and_upload(
     monkeypatch.setattr(cli, "default_cache_dir", lambda: tmp_path / "cache")
     base = ["project", "properties", "p3", "cell_type_properties", "--key", "839909"]
     assert main([*base, "--offline", "--dir", str(PROJECTS)]) == 0
-    written = next((tmp_path / "cache").rglob("info"))
-    assert written.parent.as_posix().endswith("neuroglancer_precomputed/properties/p3/cell_types")
+    # outside the read cache, so an unpublished build never looks published
+    written = tmp_path / "cache" / "ngw-properties" / "p3_cell_type_properties_839909.json"
     info = json.loads(written.read_text())
     assert "#" not in capsys.readouterr().out and len(info["inline"]["ids"]) > 1
 

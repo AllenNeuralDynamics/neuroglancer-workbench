@@ -739,7 +739,8 @@ def _properties(args: argparse.Namespace) -> int:
     except (PackValidationError, EngineError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    out = Path(args.out) if args.out else default_cache_dir() / local_path(url) / "info"
+    name = f"{pack.project.id}_{args.asset}_{args.key}.json"
+    out = Path(args.out) if args.out else default_cache_dir() / "ngw-properties" / name
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(info, separators=(",", ":")), encoding="utf-8")
     props = info["inline"]["properties"]
@@ -817,7 +818,9 @@ def build_parser() -> argparse.ArgumentParser:
     props.add_argument("pack", help="pack id or directory")
     props.add_argument("asset", help="segment_properties asset with a 'build' spec")
     props.add_argument("--key", required=True, help="dataset key, e.g. the mouse id")
-    props.add_argument("--out", help="file to write (default: the asset's place in the cache)")
+    props.add_argument(
+        "--out", help="file to write (default: <cache>/ngw-properties/…, outside the read cache)"
+    )
     props.add_argument(
         "--upload", action="store_true", help="copy it to the asset's s3:// location (aws CLI)"
     )

@@ -1082,6 +1082,9 @@ def _ref_exists(kind: str, value: str, pack: Pack) -> bool:
         return _lookup_preset(value, pack.presets, pack.base_presets) is not None
     if kind == "review":
         return value in pack.reviews
+    if kind == "segment_properties":
+        asset = pack.project.assets.get(value)
+        return asset is not None and asset.kind == "segment_properties"
     return value in getattr(pack.project, f"{kind}s")
 
 

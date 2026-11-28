@@ -179,8 +179,8 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
         "columns ['zz'] are not in table 'cells'",
     ),
     (
-        lambda f: _set(f, f"{R}|build.1.do.0.layers.0.properties", ["meta", "nope"]),
-        "unknown asset 'nope'",
+        lambda f: _set(f, f"{R}|build.1.do.0.layers.0.properties", ["seg2"]),
+        "unknown segment_properties 'seg2'",
     ),
     (
         lambda f: _set(f, f"{P}|tables.cells.coordinates.grid.asset", "meta"),

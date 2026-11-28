@@ -24,7 +24,7 @@ class BlockSpec:
         Arguments that may be present.
     refs : dict[str, str]
         Arguments whose literal value names a pack object: ``asset``, ``table``,
-        ``transform``, ``preset`` or ``review``.
+        ``transform``, ``preset``, ``review`` or ``segment_properties`` (an asset of that kind).
     steps : frozenset[str]
         Arguments holding nested lists of steps.
     preset_kind : str or None
@@ -97,7 +97,7 @@ BLOCKS: dict[str, BlockSpec] = {
             "preset": "preset",
             "transform": "transform",
             "select_table": "table",
-            "properties": "asset",
+            "properties": "segment_properties",
         },
         preset_kind="segmentation",
         together={
