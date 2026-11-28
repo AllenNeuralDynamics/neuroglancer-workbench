@@ -754,7 +754,7 @@ def _properties(args: argparse.Namespace) -> int:
         cmd = ["aws", "s3", "cp", str(out), f"{url}/info", "--content-type", "application/json"]
         done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
         if done.returncode != 0:
-            print(f"error: upload failed: {(done.stderr or done.stdout).strip()}", file=sys.stderr)
+            print(f"error: aws s3 cp: {(done.stderr or done.stdout).strip()}", file=sys.stderr)
             return 1
         print(f"uploaded: precomputed://{url}")
     return 0

@@ -181,7 +181,7 @@ def test_properties_build_and_upload(
     assert main(args) == 0 and out.is_file()
     assert calls[0][:3] == ["aws", "s3", "cp"] and calls[0][4].endswith("/p3/cell_types/info")
     assert "uploaded: precomputed://s3://" in capsys.readouterr().out
-    assert main(args) == 1 and "upload failed: denied" in capsys.readouterr().err
+    assert main(args) == 1 and "aws s3 cp: denied" in capsys.readouterr().err
 
     nope = [*base[:3], "nope", *base[4:], "--offline", "--dir", str(PROJECTS)]
     assert main(nope) == 1 and "not a segment_properties asset" in capsys.readouterr().err
