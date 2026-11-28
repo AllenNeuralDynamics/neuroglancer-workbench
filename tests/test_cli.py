@@ -160,6 +160,13 @@ def test_properties_build_and_upload(
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **kw: Any) -> Any:  # noqa: ANN401
+        """Record the command; the first upload succeeds, later ones are denied.
+
+        Returns
+        -------
+        Any
+            A stand-in for ``CompletedProcess``.
+        """
         calls.append(cmd)
         ok = len(calls) == 1
         return type(

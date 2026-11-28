@@ -210,6 +210,13 @@ class RenderContext:
         url = self.asset_url(name)
 
         def probe() -> bool:
+            """Read the ``info``.
+
+            Returns
+            -------
+            bool
+                False if it can't be read.
+            """
             try:
                 read_json(self.source, f"{url}/info")
             except SourceError:
