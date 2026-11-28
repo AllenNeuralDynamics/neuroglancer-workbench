@@ -47,10 +47,23 @@ assets:
     kind: segmentation
     format: zarr
     grid: {asset: fused_channel, level: 2}
+    prefer: mask_precomputed
     description: >
       The same labels on the level-2 grid (4x coarser in XY). Use for overviews. Layout
       differs by round (R1: bare array; warped rounds: OME group with '0'). Older
       processing names it segmentation_mask_transformed_level_2.zarr in rounds 2+.
+      Served from mask_precomputed whenever the round has it.
+  mask_precomputed:
+    path: "{round_root}/neuroglancer_precomputed/segmentation_mask_l2"
+    kind: segmentation
+    format: precomputed
+    description: >
+      mask_l2 as a Neuroglancer precomputed segmentation (capsule hcr-neuroglancer-precompute):
+      a downsampling pyramid, so zoomed-out views load fast; a mesh of every cell, shown in 3D
+      for the selected cells; and per-cell segment properties - a spot count per gene of the
+      round (e.g. Sst>=10), volume_l0_vox, and with the ROI classifier the tags #roi_good,
+      #roi_bad_ok, #roi_bad, #roi_merged and numbers p_good etc. Same labels and placement as
+      mask_l2. Only some rounds have it; mask_l2 falls back to the zarr.
 
 labels:
   gene:

@@ -95,14 +95,19 @@ type, the coregistered cells, a query) costs only that selection.
 
 ### 3. Data assets and pipeline changes
 
-- **Short term (P3, 800792):** a mesh capsule that reads a processed round's mask, crops and meshes every cell,
-  and writes `cell_body_segmentation/meshes_l2/` into that processed asset's S3 prefix. This follows the pattern
-  of the HCR launchers (fusion, R2R), which write into the dataset's prefix without capture. It records a
-  `DataProcess` in the asset's processing metadata.
-- **Pipeline:** add meshing as a step after segmentation (R1) and after R2R (other rounds). Every new dataset then
-  has meshes, and packs only need an asset entry.
-- **Typed properties:** analysis assets (cell typing, HCR release) can publish a `segment_properties/` folder
-  keyed by `cell_id`. Packs attach it to the round's meshes.
+- **Built (2026-11-27):** the [hcr-neuroglancer-precompute](https://github.com/AllenNeuralDynamics/hcr-neuroglancer-precompute)
+  capsule reads a processed round's level-2 mask and writes `neuroglancer_precomputed/segmentation_mask_l2/` into
+  that asset's S3 prefix: a precomputed pyramid, sharded multires meshes of every cell, and per-cell segment
+  properties (gene counts, volume, ROI classifier class). This follows the pattern of the HCR launchers (fusion,
+  R2R), which write into the dataset's prefix without capture, and records `DataProcess`es in a
+  `processing.json` beside the outputs. 839909 R1 (86,899 cells) took 43 min on 8 cores (1.05 GB). The kit's
+  `mask_l2` loads it via `prefer: mask_precomputed` wherever it is published.
+- **Pipeline:** add the capsule as a step after segmentation (R1) and after R2R (other rounds). Every new dataset
+  then has meshes, and packs need nothing more.
+- **Typed properties:** project labels are a separate `segment_properties` asset, built from a pack table by
+  `ngw project properties` and added to mask layers with `properties:` (P3: `cell_type_properties`). Where labels
+  are made, stored and versioned as they arrive (ROI class, coregistration, cell-type iterations) is planned in
+  [labels.md](labels.md).
 - **A level-0 mesh set** only if level-2 meshes prove too coarse. At level 2, cells are about 10 voxels across in
   XY, and decimated meshes look smooth. Level 0 has about 16 times the voxels.
 
@@ -128,13 +133,12 @@ type, the coregistered cells, a query) costs only that selection.
 
 - [ ] `ngw mesh` (engine): table query → ids and properties → crop → mesh-n-bone → cache. Background job with
       progress; reuses the cache key.
-- [ ] Block support: a segmentation `meshes:` source (pack asset `kind: mesh`), and `layout: 3d` in view presets.
-- [ ] Pack assets for published meshes, e.g. `meshes_l2: "{round_root}/cell_body_segmentation/meshes_l2"`, marked
-      `pending` until the first capsule run.
-- [ ] Mesh capsule (Code Ocean): one processed round → `meshes_l2/` in its prefix. Smoke-test flag; measure time
-      and size for a full round.
-- [ ] Check that segment properties can be a separate source on the layer, and publish typed properties from the
-      cell-typing and release assets.
+- [ ] Block support: `layout: 3d` in view presets, so recipes open on the selected cells' meshes.
+- [x] Pack assets for published meshes: the kit's `mask_precomputed`, loaded through `mask_l2`'s `prefer`.
+- [x] Mesh capsule (Code Ocean): hcr-neuroglancer-precompute; 839909 R1 took 43 min, 1.05 GB.
+- [x] Segment properties as a separate source on the layer: works, but Neuroglancer can't query two label sets
+      with different ids, so project labels replace the volume's own in that layer (P3's include the same genes
+      and ROI class).
 - [ ] Try the live viewer's `LocalVolume` meshing for on-the-fly single cells.
 - [ ] File upstream issues on mesh-n-bone: Windows support (or document Linux only), and reading bare 5D arrays.
 - [ ] Add mesh layers to the eval cases and the onboarding guide's checklist.

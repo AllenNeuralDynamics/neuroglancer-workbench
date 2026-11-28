@@ -63,7 +63,10 @@ cell. It is about 1 s to build, then cached as Parquet.
 - **Camera:** `cell_types` and `type_query` centre on the median position of the selected cells
   (`center: selection`). For ophys matches this is the imaged FOV region, near the top of the HCR section; the
   volume centre would show almost none of them.
-- **Masks:** the level-2 mask (`mask_l2`), as for every overview (see the kit and `hcr_ctl` mask notes).
+- **Masks:** the level-2 mask (`mask_l2`), as for every overview (see the kit and `hcr_ctl` mask notes). Where
+  the round has a precomputed copy (R1, from 2026-11-27), it loads that instead: a pyramid plus meshes.
+- **Labels:** mask layers carry `cell_type_properties`: in the layer's segment list, `#Sst_Calb2`,
+  `#ophys_high`, `#roi_good` or `Calb2>=20` find cells, and the label column shows the subtype.
 
 ## Checked renders (2026-11-26, live data)
 

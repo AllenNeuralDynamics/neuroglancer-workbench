@@ -303,8 +303,9 @@ def axis_unit(axis: str, voxel: dict[str, float]) -> list[Any]:
 def layer_source(ctx: RenderContext, asset: str) -> str | dict[str, Any]:
     """Neuroglancer source for an image or segmentation asset.
 
-    OME-Zarr stores are given as plain URLs (Neuroglancer reads their scales). Bare arrays
-    get an explicit transform with the asset's voxel size. An asset not declared
+    An asset with a published ``prefer`` asset is served from that instead. Precomputed
+    stores and OME-Zarr stores are given as plain URLs (Neuroglancer reads their scales).
+    Bare arrays get an explicit transform with the asset's voxel size. An asset not declared
     ``ome_zarr`` is probed for OME metadata, since layouts can differ between datasets.
 
     Parameters
@@ -319,8 +320,12 @@ def layer_source(ctx: RenderContext, asset: str) -> str | dict[str, Any]:
     str or dict
         The layer's ``source``.
     """
+    asset = ctx.served_asset(asset)
     url = ctx.asset_url(asset)
-    if ctx.project.assets[asset].format == "ome_zarr" or _has_ome(ctx, url):
+    fmt = ctx.project.assets[asset].format
+    if fmt == "precomputed":
+        return f"precomputed://{url}"
+    if fmt == "ome_zarr" or _has_ome(ctx, url):
         return f"zarr://{url}"
     transform = bare_array_transform(ctx.project.coordinates.axes, ctx.asset_voxel_size(asset))
     return {"url": f"zarr://{url}", "transform": transform}
@@ -532,10 +537,28 @@ def segmentation(args: dict[str, Any], ctx: RenderContext, b: Builder, panel: Pa
                 if all(row[x] != "" for x in cols):
                     p = c.table_point_um(table, row, cols, axes)
                     b.focus.append([p["x"], p["y"], p["z"]])
+    source: Any = layer_source(c, args["asset"])
+    extra = c.render(args.get("properties") or [])
+    extra = [str(a) for a in (extra if isinstance(extra, list) else [extra])]
+    labels = []
+    for asset in extra:
+        if c.published(asset):
+            labels.append(f"precomputed://{c.asset_url(asset)}")
+        else:
+            c.warn(
+                f"labels '{asset}' aren't published for this dataset yet, so mask layers "
+                f"lack them (`ngw project properties {c.pack.project.id} {asset} --key ...`)"
+            )
+    if labels:
+        if isinstance(source, str) and source.startswith("precomputed://"):
+            # Neuroglancer can't query two property maps with different ids, so the project
+            # labels replace the volume's own (generic) ones in this layer.
+            source = {"url": source, "subsources": {"properties": False}}
+        source = [source, *labels]
     layer = {
         "type": "segmentation",
         "name": name,
-        "source": layer_source(c, args["asset"]),
+        "source": source,
         "segments": segments,
         "selectedAlpha": settings.get("selected_alpha", 0.35),
         "notSelectedAlpha": settings.get("not_selected_alpha", 0.0),

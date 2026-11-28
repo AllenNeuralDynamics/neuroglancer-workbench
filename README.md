@@ -49,6 +49,7 @@ uv run ngw project inspect --project-name OpenScope --subject 839909   # DocDB i
 uv run ngw project init my_project --name "My project"   # skeleton that already validates
 uv run ngw project validate                              # contract tier 1 for every pack
 uv run ngw project list                                  # packs, recipes and their status
+uv run ngw project properties p3 cell_type_properties --key 839909 --upload   # publish cell labels for mask layers
 
 # Render a recipe to a Neuroglancer link (reads public S3, cached locally)
 uv run ngw recipe render hcr_ctl cell_passport -p mouse=800792 -p cell_id=59012 -p rounds=R1,R2

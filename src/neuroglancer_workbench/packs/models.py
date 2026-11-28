@@ -10,7 +10,9 @@ SCHEMA_VERSION = "0.1"
 SLUG_PATTERN = r"^[a-z][a-z0-9_]*$"
 PRESET_ID_PATTERN = r"^[a-z][a-z0-9_.-]*$"
 
-AssetKind = Literal["image", "segmentation", "annotation", "json", "table", "other"]
+AssetKind = Literal[
+    "image", "segmentation", "segment_properties", "annotation", "json", "table", "other"
+]
 ParamType = Literal["str", "int", "float", "bool", "list[str]", "list[int]", "list[float]"]
 
 
@@ -92,6 +94,34 @@ class GridRef(StrictModel):
     level: int = Field(default=0, ge=0)
 
 
+class PropertiesBuild(StrictModel):
+    """How ``ngw project properties`` builds a ``segment_properties`` asset from a table.
+
+    Attributes
+    ----------
+    table : str
+        Table with one row per segment (the first row of a repeated id wins).
+    id_column : str
+        Column holding the segment id.
+    variables : dict[str, str]
+        Variable values to read the table with, e.g. ``{round: R1}``.
+    label : str or None
+        Column shown as each segment's label.
+    tags : dict[str, str]
+        Column -> tag prefix. Each value becomes a tag (``prefix + value``, spaces as ``_``),
+        so ``#Sst`` or ``#ophys_high`` selects segments in Neuroglancer.
+    numbers : list[str]
+        Numeric columns, for filters such as ``Sst>=10`` and sorting.
+    """
+
+    table: str
+    id_column: str
+    variables: dict[str, str] = Field(default_factory=dict)
+    label: str | None = None
+    tags: dict[str, str] = Field(default_factory=dict)
+    numbers: list[str] = Field(default_factory=list)
+
+
 class AssetSpec(StrictModel):
     """A data location, as a template over discovery fields, variables and other assets.
 
@@ -108,6 +138,12 @@ class AssetSpec(StrictModel):
     grid : GridRef or None
         Take the voxel size from another asset's level instead (for stores without OME
         metadata whose spacing varies by dataset).
+    prefer : str or None
+        Another asset (format ``precomputed``) to load instead whenever it is published, e.g.
+        a precomputed copy with a pyramid and meshes. The engine probes it per dataset and
+        falls back to this asset.
+    build : PropertiesBuild or None
+        For ``segment_properties`` assets the workbench publishes: the table it is built from.
     description : str or None
         Free text for people and agents.
     """
@@ -117,6 +153,8 @@ class AssetSpec(StrictModel):
     format: str | None = None
     voxel_size: dict[str, float] | None = None
     grid: GridRef | None = None
+    prefer: str | None = None
+    build: PropertiesBuild | None = None
     description: str | None = None
 
     @model_validator(mode="after")

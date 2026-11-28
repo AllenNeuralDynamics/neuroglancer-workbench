@@ -116,7 +116,12 @@ flowchart LR
 - [ ] CONTEXT.md sections: datasets and locations; subject and genotype; identity chain; coordinates and grids;
       display conventions; caches; gotchas.
 - [ ] Every table: format, the columns relied on, coordinate units and grid.
-- [ ] Every display asset: grid or voxel size, and which pyramid level suits overviews.
+- [ ] Every display asset: grid or voxel size, and which pyramid level suits overviews; a `prefer:` precomputed
+      copy where one is published.
+- [ ] Labels: which per-cell columns (types, classes, counts) belong in a `segment_properties` asset.
+- [ ] HCR packs: recipes follow the kit's display principles (two panels, small drawn set with the rest listed
+      hidden, `roi_bad` excluded, level-0 coordinates); see the
+      [`aind.hcr` README](../src/neuroglancer_workbench/kits/aind_hcr/README.md#display-principles).
 - [ ] A cache plan (below) noting what is built, where, and how long it takes.
 - [ ] Recipe examples with goldens, and eval cases.
 
@@ -140,9 +145,10 @@ Do this during onboarding, and again whenever a request is slow. Each item is a 
 
 | Symptom | Check | Fix |
 |---|---|---|
-| Masks blink or the tab hangs when zoomed out | Does the volume have a pyramid? Chunk size versus field of view | Use a coarser level for overviews (`mask_l2`: level 0 hangs the tab beyond ~150 µm). Later, re-encode as precomputed with a pyramid ([mask-display.md](../projects/hcr_ctl/docs/mask-display.md)) |
+| Masks blink or the tab hangs when zoomed out | Does the volume have a pyramid? Chunk size versus field of view | Publish a precomputed copy with a pyramid and give the zarr asset `prefer:` (HCR rounds: the [hcr-neuroglancer-precompute](https://github.com/AllenNeuralDynamics/hcr-neuroglancer-precompute) capsule, `mask_l2` → `mask_precomputed`). Until then, use a coarser level for overviews (`mask_l2`: level 0 hangs the tab beyond ~150 µm) |
 | A render takes many seconds | Table size and format | Convert big CSVs to Parquet, and derive per-cell tables once (`cells`: 257 MB CSV, pivot in 1.6 s, then cached) |
-| Selecting a few cells is as slow as showing all of them | Selection only changes which ids are drawn; Neuroglancer still fetches every mask chunk in view | Big selections start hidden with a warning (`max_visible_segments`). Show points, or switch representation: meshes of only the selected cells, or a cropped subset mask. See [meshes.md](meshes.md) |
+| Selecting a few cells is as slow as showing all of them | Selection only changes which ids are drawn; Neuroglancer still fetches every mask chunk in view | With a precomputed copy, zoomed-out views read the coarse scales and the 3D panel loads only the selected cells' meshes. Otherwise big selections start hidden with a warning (`max_visible_segments`): show points or meshes. See [meshes.md](meshes.md) |
+| Scientists can't find cells of a type in a shared link | Do the masks carry segment properties? | Publish labels as a `segment_properties` asset (`ngw project properties … --upload`) and add it to the mask layers with `properties:`; the segment list then searches `#Sst` and filters `Sst>=10` |
 | The same query repeats per request | Is the filter pushed into DuckDB? | `where` conditions and `fields`, not Python loops |
 | Links are huge or slow to open | Inline annotation count, segment lists | `limit` samples points (5,000 default). For whole-volume points, precomputed annotations. Short links |
 | Views run out of memory | Many segments or channels | Raise memory budgets in a view preset (`hcr.overview`: GPU 2 GB, system 4 GB), only where needed |

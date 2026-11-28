@@ -141,3 +141,49 @@ def test_fetch_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (data / "s3" / "b" / "t.csv").read_text(encoding="utf-8") == "cell_id,x\n1,5\n3,7\n"
     assert (data / "https" / "h.org" / "a.json").read_bytes() == b"{}"
     assert main(["project", "fetch-fixture", "p", "s3://b/none", "--dir", str(tmp_path)]) == 1
+
+
+def test_properties_build_and_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Labels build offline into the cache (or --out); --upload copies them with the aws CLI."""
+    from neuroglancer_workbench.engine import properties
+
+    monkeypatch.setattr(cli, "default_cache_dir", lambda: tmp_path / "cache")
+    base = ["project", "properties", "p3", "cell_type_properties", "--key", "839909"]
+    assert main([*base, "--offline", "--dir", str(PROJECTS)]) == 0
+    # outside the read cache, so an unpublished build never looks published
+    written = tmp_path / "cache" / "ngw-properties" / "p3_cell_type_properties_839909.json"
+    info = json.loads(written.read_text())
+    assert "#" not in capsys.readouterr().out and len(info["inline"]["ids"]) > 1
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kw: Any) -> Any:  # noqa: ANN401
+        """Record the command; the first upload succeeds, later ones are denied.
+
+        Returns
+        -------
+        Any
+            A stand-in for ``CompletedProcess``.
+        """
+        calls.append(cmd)
+        ok = len(calls) == 1
+        return type(
+            "Done",
+            (),
+            {"returncode": 0 if ok else 1, "stderr": "" if ok else "denied", "stdout": ""},
+        )
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    out = tmp_path / "x" / "info"
+    args = [*base, "--offline", "--upload", "--out", str(out), "--dir", str(PROJECTS)]
+    assert main(args) == 0 and out.is_file()
+    assert calls[0][:3] == ["aws", "s3", "cp"] and calls[0][4].endswith("/p3/cell_types/info")
+    assert "uploaded: precomputed://s3://" in capsys.readouterr().out
+    assert main(args) == 1 and "aws s3 cp: denied" in capsys.readouterr().err
+
+    nope = [*base[:3], "nope", *base[4:], "--offline", "--dir", str(PROJECTS)]
+    assert main(nope) == 1 and "not a segment_properties asset" in capsys.readouterr().err
+    monkeypatch.setattr(properties, "build_for", lambda *a: ("https://h/x", info))
+    assert main(args) == 1 and "can only upload to s3://" in capsys.readouterr().err
