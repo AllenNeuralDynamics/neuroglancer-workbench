@@ -51,55 +51,58 @@
      "5413"
     ],
     "selectedAlpha": 0.45,
-    "source": {
-     "transform": {
-      "inputDimensions": {
-       "d0": [
-        0.001,
-        "s"
-       ],
-       "d1": [
-        1,
-        ""
-       ],
-       "d2": [
-        1e-06,
-        "m"
-       ],
-       "d3": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "d4": [
-        9.802223185999018e-07,
-        "m"
-       ]
+    "source": [
+     {
+      "transform": {
+       "inputDimensions": {
+        "d0": [
+         0.001,
+         "s"
+        ],
+        "d1": [
+         1,
+         ""
+        ],
+        "d2": [
+         1e-06,
+         "m"
+        ],
+        "d3": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "d4": [
+         9.802223185999018e-07,
+         "m"
+        ]
+       },
+       "outputDimensions": {
+        "c": [
+         1,
+         ""
+        ],
+        "t": [
+         0.001,
+         "s"
+        ],
+        "x": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "y": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "z": [
+         1e-06,
+         "m"
+        ]
+       }
       },
-      "outputDimensions": {
-       "c": [
-        1,
-        ""
-       ],
-       "t": [
-        0.001,
-        "s"
-       ],
-       "x": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "y": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "z": [
-        1e-06,
-        "m"
-       ]
-      }
+      "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
      },
-     "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
-    },
+     "precomputed://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/neuroglancer_precomputed/properties/p3/cell_types"
+    ],
     "type": "segmentation",
     "visible": true
    },
@@ -115,55 +118,58 @@
      "32671"
     ],
     "selectedAlpha": 0.45,
-    "source": {
-     "transform": {
-      "inputDimensions": {
-       "d0": [
-        0.001,
-        "s"
-       ],
-       "d1": [
-        1,
-        ""
-       ],
-       "d2": [
-        1e-06,
-        "m"
-       ],
-       "d3": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "d4": [
-        9.802223185999018e-07,
-        "m"
-       ]
+    "source": [
+     {
+      "transform": {
+       "inputDimensions": {
+        "d0": [
+         0.001,
+         "s"
+        ],
+        "d1": [
+         1,
+         ""
+        ],
+        "d2": [
+         1e-06,
+         "m"
+        ],
+        "d3": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "d4": [
+         9.802223185999018e-07,
+         "m"
+        ]
+       },
+       "outputDimensions": {
+        "c": [
+         1,
+         ""
+        ],
+        "t": [
+         0.001,
+         "s"
+        ],
+        "x": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "y": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "z": [
+         1e-06,
+         "m"
+        ]
+       }
       },
-      "outputDimensions": {
-       "c": [
-        1,
-        ""
-       ],
-       "t": [
-        0.001,
-        "s"
-       ],
-       "x": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "y": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "z": [
-        1e-06,
-        "m"
-       ]
-      }
+      "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
      },
-     "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
-    },
+     "precomputed://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/neuroglancer_precomputed/properties/p3/cell_types"
+    ],
     "type": "segmentation",
     "visible": true
    },
@@ -180,55 +186,58 @@
      "81156"
     ],
     "selectedAlpha": 0.45,
-    "source": {
-     "transform": {
-      "inputDimensions": {
-       "d0": [
-        0.001,
-        "s"
-       ],
-       "d1": [
-        1,
-        ""
-       ],
-       "d2": [
-        1e-06,
-        "m"
-       ],
-       "d3": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "d4": [
-        9.802223185999018e-07,
-        "m"
-       ]
+    "source": [
+     {
+      "transform": {
+       "inputDimensions": {
+        "d0": [
+         0.001,
+         "s"
+        ],
+        "d1": [
+         1,
+         ""
+        ],
+        "d2": [
+         1e-06,
+         "m"
+        ],
+        "d3": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "d4": [
+         9.802223185999018e-07,
+         "m"
+        ]
+       },
+       "outputDimensions": {
+        "c": [
+         1,
+         ""
+        ],
+        "t": [
+         0.001,
+         "s"
+        ],
+        "x": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "y": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "z": [
+         1e-06,
+         "m"
+        ]
+       }
       },
-      "outputDimensions": {
-       "c": [
-        1,
-        ""
-       ],
-       "t": [
-        0.001,
-        "s"
-       ],
-       "x": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "y": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "z": [
-        1e-06,
-        "m"
-       ]
-      }
+      "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
      },
-     "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
-    },
+     "precomputed://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/neuroglancer_precomputed/properties/p3/cell_types"
+    ],
     "type": "segmentation",
     "visible": true
    },
@@ -242,55 +251,58 @@
      "35524"
     ],
     "selectedAlpha": 0.45,
-    "source": {
-     "transform": {
-      "inputDimensions": {
-       "d0": [
-        0.001,
-        "s"
-       ],
-       "d1": [
-        1,
-        ""
-       ],
-       "d2": [
-        1e-06,
-        "m"
-       ],
-       "d3": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "d4": [
-        9.802223185999018e-07,
-        "m"
-       ]
+    "source": [
+     {
+      "transform": {
+       "inputDimensions": {
+        "d0": [
+         0.001,
+         "s"
+        ],
+        "d1": [
+         1,
+         ""
+        ],
+        "d2": [
+         1e-06,
+         "m"
+        ],
+        "d3": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "d4": [
+         9.802223185999018e-07,
+         "m"
+        ]
+       },
+       "outputDimensions": {
+        "c": [
+         1,
+         ""
+        ],
+        "t": [
+         0.001,
+         "s"
+        ],
+        "x": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "y": [
+         9.802223185999018e-07,
+         "m"
+        ],
+        "z": [
+         1e-06,
+         "m"
+        ]
+       }
       },
-      "outputDimensions": {
-       "c": [
-        1,
-        ""
-       ],
-       "t": [
-        0.001,
-        "s"
-       ],
-       "x": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "y": [
-        9.802223185999018e-07,
-        "m"
-       ],
-       "z": [
-        1e-06,
-        "m"
-       ]
-      }
+      "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
      },
-     "url": "zarr://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/cell_body_segmentation/segmentation_mask_orig_res.zarr"
-    },
+     "precomputed://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/neuroglancer_precomputed/properties/p3/cell_types"
+    ],
     "type": "segmentation",
     "visible": true
    }

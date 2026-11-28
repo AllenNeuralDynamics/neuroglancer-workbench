@@ -194,6 +194,46 @@ class RenderContext:
         """
         return str(self.render(self.project.assets[name].path, project_only=True))
 
+    def published(self, name: str) -> bool:
+        """Whether a precomputed asset exists for the current variables (its ``info`` reads).
+
+        Parameters
+        ----------
+        name : str
+            Asset name (format ``precomputed``).
+
+        Returns
+        -------
+        bool
+            True if ``<url>/info`` can be read.
+        """
+        url = self.asset_url(name)
+
+        def probe() -> bool:
+            try:
+                read_json(self.source, f"{url}/info")
+            except SourceError:
+                return False
+            return True
+
+        return bool(self.memo(("published", url), probe))
+
+    def served_asset(self, name: str) -> str:
+        """Return the asset to load for ``name``: its ``prefer`` asset when published, else itself.
+
+        Parameters
+        ----------
+        name : str
+            Asset name.
+
+        Returns
+        -------
+        str
+            ``name`` or its preferred asset.
+        """
+        preferred = self.project.assets[name].prefer
+        return preferred if preferred and self.published(preferred) else name
+
     def json(self, url: str) -> Any:  # noqa: ANN401
         """Read a JSON document once per render.
 

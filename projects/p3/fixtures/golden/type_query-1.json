@@ -66,7 +66,10 @@
      "80767"
     ],
     "selectedAlpha": 0.45,
-    "source": "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+    "source": [
+     "zarr://s3://aind-open-data/HCR_839909_2026-07-30_13-00-00_processed_2026-08-03_22-48-02/cell_body_segmentation/segmentation_mask_orig_res.zarr",
+     "precomputed://s3://aind-open-data/HCR_839909_2026-07-23_13-00-00_processed_2026-07-30_21-17-42/neuroglancer_precomputed/properties/p3/cell_types"
+    ],
     "type": "segmentation",
     "visible": true
    },

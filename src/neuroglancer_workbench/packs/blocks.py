@@ -90,12 +90,14 @@ BLOCKS: dict[str, BlockSpec] = {
             "centroid",
             "centroid_axes",
             "max_visible",
+            "properties",
         }),
         refs={
             "asset": "asset",
             "preset": "preset",
             "transform": "transform",
             "select_table": "table",
+            "properties": "asset",
         },
         preset_kind="segmentation",
         together={

@@ -138,6 +138,50 @@ CASES: list[tuple[Callable[[dict[str, Any]], None], str]] = [
     (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "nope"), "'nope' is not another image"),
     (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "seg2"), "'seg2' is not another image"),
     (lambda f: _set(f, f"{P}|assets.seg2.grid.asset", "meta"), "'meta' is not another image"),
+    # Preferred (precomputed) copies, segment-properties assets and their builds.
+    (
+        lambda f: _set(f, f"{P}|assets.seg2.prefer", "seg"),
+        "'seg' is not another segmentation asset",
+    ),
+    (lambda f: _set(f, f"{P}|assets.seg2.prefer", "nope"), "'nope' is not another segmentation"),
+    (
+        lambda f: _set(f, f"{P}|assets.props", {"path": "p", "kind": "segment_properties"}),
+        "segment_properties need format 'precomputed'",
+    ),
+    (
+        lambda f: _set(f, f"{P}|assets.seg.build", {"table": "cells", "id_column": "cell_id"}),
+        "only segment_properties assets are built",
+    ),
+    (
+        lambda f: _set(
+            f,
+            f"{P}|assets.props",
+            {
+                "path": "p",
+                "kind": "segment_properties",
+                "format": "precomputed",
+                "build": {"table": "nope", "id_column": "cell_id"},
+            },
+        ),  # fmt: skip
+        "unknown table 'nope'",
+    ),
+    (
+        lambda f: _set(
+            f,
+            f"{P}|assets.props",
+            {
+                "path": "p",
+                "kind": "segment_properties",
+                "format": "precomputed",
+                "build": {"table": "cells", "id_column": "cell_id", "numbers": ["x", "zz"]},
+            },
+        ),  # fmt: skip
+        "columns ['zz'] are not in table 'cells'",
+    ),
+    (
+        lambda f: _set(f, f"{R}|build.1.do.0.layers.0.properties", ["meta", "nope"]),
+        "unknown asset 'nope'",
+    ),
     (
         lambda f: _set(f, f"{P}|tables.cells.coordinates.grid.asset", "meta"),
         "tables.cells.coordinates.grid",

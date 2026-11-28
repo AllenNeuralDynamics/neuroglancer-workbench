@@ -44,6 +44,7 @@ build:
     preset: p3.cell_types
     select_table: typed_cells
     select_column: cell_id
+    properties: [cell_type_properties]   # search/filter by type, subtype, genes in the layer
     centroid: [z, y, x]          # positions, for center: selection
     where: "{where}"
     color_by: "{color_by}"

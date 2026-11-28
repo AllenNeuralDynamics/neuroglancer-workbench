@@ -951,6 +951,43 @@ def _check_grids(p: ProjectSpec) -> list[str]:
             issues.append(
                 f"project.yaml: {where}: '{grid.asset}' is not another image or segmentation asset"
             )
+    for name, asset in p.assets.items():
+        target = p.assets.get(asset.prefer) if asset.prefer else None
+        if asset.prefer and (
+            target is None
+            or asset.prefer == name
+            or target.kind != asset.kind
+            or target.format != "precomputed"
+        ):
+            issues.append(
+                f"project.yaml: assets.{name}.prefer: '{asset.prefer}' is not another "
+                f"{asset.kind} asset with format 'precomputed'"
+            )
+        if asset.kind == "segment_properties" and asset.format != "precomputed":
+            issues.append(
+                f"project.yaml: assets.{name}: segment_properties need format 'precomputed'"
+            )
+        build = asset.build
+        if build and asset.kind != "segment_properties":
+            issues.append(
+                f"project.yaml: assets.{name}.build: only segment_properties assets are built"
+            )
+        if build and build.table not in p.tables:
+            issues.append(f"project.yaml: assets.{name}.build.table: unknown table '{build.table}'")
+        elif build and p.tables[build.table].columns:
+            known = set(p.tables[build.table].columns) | set(p.tables[build.table].computed)
+            used = [
+                build.id_column,
+                *([build.label] if build.label else []),
+                *build.tags,
+                *build.numbers,
+            ]
+            missing = [c for c in used if c not in known]
+            if missing:
+                issues.append(
+                    f"project.yaml: assets.{name}.build: columns {missing} are not in "
+                    f"table '{build.table}'"
+                )
     return issues
 
 
@@ -1212,9 +1249,11 @@ def _check_value(
             found = _check_template(where, s, scope, scope)
             issues += found or _check_entities(where, s, recipe, pack)
     ref_kind, preset_kind = ref
-    if ref_kind and isinstance(value, str) and not issues:
-        for name in _ref_candidates(value, recipe):
-            issues += _check_ref(where, ref_kind, name, preset_kind, recipe, pack)
+    literals = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    if ref_kind and not issues:
+        for item in [v for v in literals if isinstance(v, str)]:
+            for name in _ref_candidates(item, recipe):
+                issues += _check_ref(where, ref_kind, name, preset_kind, recipe, pack)
     return issues
 
 

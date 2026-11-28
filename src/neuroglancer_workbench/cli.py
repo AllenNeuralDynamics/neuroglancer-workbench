@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import re
+import subprocess
 import sys
 import time
 import webbrowser
@@ -712,6 +713,52 @@ def _fetch_fixture(args: argparse.Namespace) -> int:
     return 0
 
 
+def _properties(args: argparse.Namespace) -> int:
+    """Build a ``segment_properties`` asset for one dataset; write it, and optionally upload it.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``project properties`` arguments.
+
+    Returns
+    -------
+    int
+        0 on success, 1 on failure.
+    """
+    from neuroglancer_workbench.engine.properties import build_for  # noqa: PLC0415
+
+    try:
+        pack = load_pack(_pack_root(args))
+        source = (
+            DirSource(pack.root / "fixtures" / "data")
+            if args.offline
+            else HttpSource(default_cache_dir(), refresh=args.refresh)
+        )
+        url, info = build_for(pack, args.asset, args.key, source)
+    except (PackValidationError, EngineError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    out = Path(args.out) if args.out else default_cache_dir() / local_path(url) / "info"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(info, separators=(",", ":")), encoding="utf-8")
+    props = info["inline"]["properties"]
+    tags = next((p["tags"] for p in props if p["type"] == "tags"), [])
+    numbers = [p["id"] for p in props if p["type"] == "number"]
+    print(f"wrote {out}: {len(info['inline']['ids']):,} segments; tags {tags}; numbers {numbers}")
+    if args.upload:
+        if not url.startswith("s3://"):
+            print(f"error: can only upload to s3://, not {url}", file=sys.stderr)
+            return 1
+        cmd = ["aws", "s3", "cp", str(out), f"{url}/info", "--content-type", "application/json"]
+        done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+        if done.returncode != 0:
+            print(f"error: upload failed: {(done.stderr or done.stdout).strip()}", file=sys.stderr)
+            return 1
+        print(f"uploaded: precomputed://{url}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``ngw`` argument parser.
 
@@ -763,6 +810,21 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--names", action="store_true", help="list every asset name")
     inspect.add_argument("--json", action="store_true", help="print the full summary as JSON")
     inspect.set_defaults(func=_inspect)
+
+    props = commands.add_parser(
+        "properties", help="build a segment_properties asset (cell labels) for one dataset"
+    )
+    props.add_argument("pack", help="pack id or directory")
+    props.add_argument("asset", help="segment_properties asset with a 'build' spec")
+    props.add_argument("--key", required=True, help="dataset key, e.g. the mouse id")
+    props.add_argument("--out", help="file to write (default: the asset's place in the cache)")
+    props.add_argument(
+        "--upload", action="store_true", help="copy it to the asset's s3:// location (aws CLI)"
+    )
+    props.add_argument("--offline", action="store_true", help="read only the pack's fixtures")
+    props.add_argument("--refresh", action="store_true", help="re-fetch data, ignoring the cache")
+    props.add_argument("--dir", default="projects", help="directory holding packs")
+    props.set_defaults(func=_properties)
 
     recipe = groups.add_parser("recipe", help="render view recipes")
     recipe_cmds = recipe.add_subparsers(dest="command", required=True)

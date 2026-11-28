@@ -17,6 +17,9 @@ Recipes and features discussed during onboarding (2026-11-26) and not built yet,
       table written by `p3_dev` analyses.
 - [ ] **More mice:** 843000, 842971 and 853137 have FOV-direct assets but no typed release yet; the DocDB
       discovery here works for them once they have one.
-- [ ] **Coregistered cells as meshes:** the 985 high/medium matches were meshed locally in 5 min (R1, level 2).
-      The plan for published per-round meshes and 3D recipes is in [docs/meshes.md](../../docs/meshes.md).
+- [ ] **Coregistered cells in 3D:** R1's precomputed meshes are published (2026-11-27), so `type_query` with
+      `ophys_tier in high|medium` shows their meshes in a 3D panel. Left: a `layout: 3d` view preset and a
+      `coreg_cells_3d` example ([docs/meshes.md](../../docs/meshes.md)).
+- [ ] **Publish `cell_type_properties` for each new release:** `ngw project properties p3 cell_type_properties
+      --key <mouse> --upload` (needs write access to `aind-open-data`); rerun when the typing changes.
 - [ ] **Kit `cell_query` camera:** use `center: selection` there too (changes `hcr_ctl` goldens).

@@ -15,6 +15,26 @@ aind:
 
 include: [aind.hcr]
 
+assets:
+  cell_type_properties:
+    # Ids are R1 cell ids in every round, so one copy lives with R1.
+    path: "s3://aind-open-data/{rounds.R1}/neuroglancer_precomputed/properties/p3/cell_types"
+    kind: segment_properties
+    format: precomputed
+    build:
+      table: typed_cells
+      id_column: cell_id
+      variables: {round: R1}
+      label: subtype
+      tags: {cell_type: "", subtype: "", roi_class: "roi_", ophys_tier: "ophys_"}
+      numbers: [GFP, Slc17a7, Calb2, Npy, Pvalb, Gad2, Vip, Sst, ophys_n_sessions]
+    description: >
+      P3 cell types as Neuroglancer segment properties, added to the mask layers: label =
+      subtype; tags = cell type (#Lamp5 #Vip #Sst #Pvalb #Excitatory #Unassigned), subtype
+      (#Sst_Calb2 ...), ROI class (#roi_good ...) and ophys tier (#ophys_high, #ophys_medium,
+      #ophys_low); numbers = the 8 genes' spot counts across rounds and ophys_n_sessions. Built
+      and published with `ngw project properties p3 cell_type_properties --key <mouse> --upload`.
+
 discovery:
   adapter: aind_docdb      # the catalog doesn't list the release, so read DocDB directly
   key: mouse

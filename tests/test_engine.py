@@ -189,6 +189,17 @@ def data_files() -> dict[str, bytes]:
             files[f"{root}/ch_{w}.zarr/.zattrs"] = json.dumps(ome()).encode()
     files["s3://b/r1/probe.zarr/.zattrs"] = json.dumps(ome()).encode()
     files["s3://b/r1/f.parquet"] = FEATS
+    # A precomputed copy and published labels exist for r1 only.
+    files["s3://b/r1/pre/info"] = json.dumps({"type": "segmentation"}).encode()
+    files["s3://b/r1/labels/info"] = json.dumps({
+        "@type": "neuroglancer_segment_properties"
+    }).encode()
+    files["s3://b/r1/props.csv"] = (
+        b"cell_id,v,n,kind\n7.0,1.5,2,big cell\n,2,1,x\n3,inf,4,\n7,9,1,z\n"
+    )
+    files["s3://b/r1/props_text.csv"] = b"cell_id\nabc\n"
+    files["s3://b/r1/props_neg.csv"] = b"cell_id\n-4\n"
+    files["s3://b/r1/props_empty.csv"] = b"cell_id\n\n"
     values = np.arange(64, dtype="<u2").reshape(1, 1, 4, 4, 4)
     files.update(chunk_files("s3://b/r1/ch_488.zarr/1", values, {"id": "zlib", "level": 1}, None))
     return files
@@ -243,6 +254,36 @@ def eng_pack_files() -> dict[str, Any]:
                     "format": "zarr",
                     "voxel_size": {"x": 2.0, "y": 2.0, "z": 3.0},
                 },
+                "pre": {"path": "{root}/pre", "kind": "segmentation", "format": "precomputed"},
+                "lowres": {
+                    "path": "{root}/low.zarr",
+                    "kind": "segmentation",
+                    "format": "zarr",
+                    "voxel_size": {"x": 2.0, "y": 2.0, "z": 3.0},
+                    "prefer": "pre",
+                },
+                "labels": {
+                    "path": "{root}/labels",
+                    "kind": "segment_properties",
+                    "format": "precomputed",
+                    "build": {
+                        "table": "props",
+                        "id_column": "cell_id",
+                        "variables": {"round": "R1"},
+                        "label": "kind",
+                        "tags": {"kind": "k_"},
+                        "numbers": ["v", "n"],
+                    },
+                },
+                **{
+                    f"labels_{name}": {
+                        "path": f"{{root}}/labels_{name}",
+                        "kind": "segment_properties",
+                        "format": "precomputed",
+                        "build": {"table": f"props_{name}", "id_column": "cell_id"},
+                    }
+                    for name in ("text", "neg", "empty")
+                },
             },
             "labels": {"gene": {"asset": "manifest", "json_path": "genes.{wavelength}"}},
             "coordinates": {
@@ -289,6 +330,15 @@ def eng_pack_files() -> dict[str, Any]:
                     "computed": {"double": "n * 2"},
                 },
                 "bad_sql": {"sql": "SELECT nope FROM cells"},
+                "props": {
+                    "path": "{root}/props.csv",
+                    "format": "csv",
+                    "columns": ["cell_id", "v", "n", "kind"],
+                },
+                **{
+                    f"props_{name}": {"path": f"{{root}}/props_{name}.csv", "format": "csv"}
+                    for name in ("text", "neg", "empty")
+                },
             },
         },
         "presets/eng.image.yaml": {
@@ -713,6 +763,57 @@ def test_segments_from_tables(ctx: RenderContext) -> None:
         [{"block": "segmentation", "asset": "mask", "preset": "eng.seg", "color_key": "x"}], ctx, b
     )
     assert b.layers[-1]["segmentDefaultColor"] == "#00ff00"
+
+
+def test_precomputed_masks_and_labels(ctx: RenderContext) -> None:
+    """A published precomputed copy replaces the zarr; published labels join the layer's sources."""
+    b = Builder()
+    step = {"block": "segmentation", "asset": "lowres", "properties": ["labels"]}
+    run_steps([step], ctx, b)
+    assert b.layers[0]["source"] == [
+        {"url": "precomputed://s3://b/r1/pre", "subsources": {"properties": False}},
+        "precomputed://s3://b/r1/labels",
+    ]
+    run_steps([{**step, "round": "R2"}], ctx, b)  # neither is published for r2
+    assert b.layers[1]["source"]["url"] == "zarr://s3://b/r2/low.zarr"
+    assert ctx.warnings == [
+        "labels 'labels' aren't published for this dataset yet, so mask layers lack them "
+        "(`ngw project properties eng labels --key ...`)"
+    ]
+    run_steps(
+        [{**step, "asset": "vox", "properties": "labels"}], ctx, b
+    )  # zarr volume: no subsources
+    assert b.layers[2]["source"][1] == "precomputed://s3://b/r1/labels"
+    assert b.layers[2]["source"][0]["url"] == "zarr://s3://b/r1/vox.zarr"
+
+
+def test_build_segment_properties(ctx: RenderContext, pack: Pack, source: MemorySource) -> None:
+    """Labels, tags and numbers come from the first row per id, ids sorted; bad ids are errors."""
+    from neuroglancer_workbench.engine.properties import build_for, build_info
+
+    info = build_info(ctx, "labels")
+    assert info["@type"] == "neuroglancer_segment_properties"
+    assert info["inline"]["ids"] == ["3", "7"]
+    assert info["inline"]["properties"] == [
+        {"id": "label", "type": "label", "values": ["", "big cell"]},
+        {"id": "tags", "type": "tags", "tags": ["k_big_cell"], "values": [[], [0]]},
+        {"id": "v", "type": "number", "data_type": "float32", "values": [0.0, 1.5]},
+        {"id": "n", "type": "number", "data_type": "int32", "values": [4, 2]},
+    ]
+    for name, message in (
+        ("labels_text", "'abc' is not a segment id"),
+        ("labels_neg", "'-4' is not a segment id"),
+        ("labels_empty", "no ids in column 'cell_id'"),
+        ("pre", "has no 'build' spec"),
+    ):
+        with pytest.raises(EngineError, match=message):
+            build_info(ctx, name)
+    url, built = build_for(pack, "labels", "d1", source)
+    assert url == "s3://b/r1/labels" and built == info
+    with pytest.raises(EngineError, match="not a segment_properties asset"):
+        build_for(pack, "pre", "d1", source)
+    with pytest.raises(EngineError, match="labels:"):
+        build_for(pack, "labels", "nope", source)
 
 
 def test_context_templates(ctx: RenderContext) -> None:
