@@ -119,6 +119,9 @@ flowchart LR
 - [ ] Every display asset: grid or voxel size, and which pyramid level suits overviews; a `prefer:` precomputed
       copy where one is published.
 - [ ] Labels: which per-cell columns (types, classes, counts) belong in a `segment_properties` asset.
+- [ ] HCR packs: recipes follow the kit's display principles (two panels, small drawn set with the rest listed
+      hidden, `roi_bad` excluded, level-0 coordinates); see the
+      [`aind.hcr` README](../src/neuroglancer_workbench/kits/aind_hcr/README.md#display-principles).
 - [ ] A cache plan (below) noting what is built, where, and how long it takes.
 - [ ] Recipe examples with goldens, and eval cases.
 
