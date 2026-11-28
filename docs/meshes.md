@@ -104,9 +104,10 @@ type, the coregistered cells, a query) costs only that selection.
   `mask_l2` loads it via `prefer: mask_precomputed` wherever it is published.
 - **Pipeline:** add the capsule as a step after segmentation (R1) and after R2R (other rounds). Every new dataset
   then has meshes, and packs need nothing more.
-- **Typed properties:** project labels are a separate `segment_properties` asset under
-  `neuroglancer_precomputed/properties/<project>/`, built from a pack table by `ngw project properties` and added
-  to mask layers with `properties:` (P3: `cell_type_properties`). A new typing rewrites only that folder.
+- **Typed properties:** project labels are a separate `segment_properties` asset, built from a pack table by
+  `ngw project properties` and added to mask layers with `properties:` (P3: `cell_type_properties`). Where labels
+  are made, stored and versioned as they arrive (ROI class, coregistration, cell-type iterations) is planned in
+  [labels.md](labels.md).
 - **A level-0 mesh set** only if level-2 meshes prove too coarse. At level 2, cells are about 10 voxels across in
   XY, and decimated meshes look smooth. Level 0 has about 16 times the voxels.
 
