@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+import urllib.request
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlencode
 
 from .sources import DataSource, SourceError, read_json
 
 DOCDB_URL = "https://api.allenneuraldynamics.org/v1/metadata_index/data_assets"
+# Mongo aggregation pipelines (POST a JSON list); no credentials needed.
+AGGREGATE_URL = "https://api.allenneuraldynamics.org/v2/metadata_index/data_assets/aggregate"
 PAGE = 500
+Poster = Callable[[str, bytes], bytes]
 # <modality>_<subject>_<acquisition datetime>[_<process>_<datetime>]
 NAME = re.compile(
     r"^(?P<platform>[A-Za-z][\w-]*?)_(?P<subject>[\w-]+?)_"
@@ -92,6 +96,75 @@ def find(
         records += batch
         if len(batch) < page:
             return records
+
+
+def _post(url: str, body: bytes) -> bytes:
+    """POST a JSON body and return the response (the default ``Poster``).
+
+    Parameters
+    ----------
+    url : str
+        Endpoint.
+    body : bytes
+        JSON request body.
+
+    Returns
+    -------
+    bytes
+        Response body.
+    """
+    request = urllib.request.Request(  # noqa: S310 - fixed https endpoint
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(request, timeout=300) as response:  # noqa: S310
+        return response.read()
+
+
+def aggregate(
+    pipeline: list[dict[str, Any]],
+    post: Poster | None = None,
+    url: str = AGGREGATE_URL,
+    page: int | None = PAGE,
+) -> list[dict[str, Any]]:
+    """Run a DocDB aggregation pipeline, a page at a time.
+
+    Parameters
+    ----------
+    pipeline : list[dict]
+        Mongo pipeline stages (``$match``, ``$project``, ``$group``, …).
+    post : Poster or None
+        Function ``(url, body) -> bytes``; defaults to an HTTPS POST.
+    url : str
+        Aggregate endpoint.
+    page : int or None
+        Records per request (``$skip``/``$limit`` are appended); None runs it once, for
+        pipelines that return few rows (e.g. ``$group``).
+
+    Returns
+    -------
+    list[dict]
+        Result documents.
+
+    Raises
+    ------
+    SourceError
+        If the request fails or DocDB returns something other than a list.
+    """
+    post = post or _post
+    results: list[dict[str, Any]] = []
+    while True:
+        stages = (
+            pipeline if page is None else [*pipeline, {"$skip": len(results)}, {"$limit": page}]
+        )
+        try:
+            batch = json.loads(post(url, json.dumps(stages).encode("utf-8")))
+        except Exception as err:  # noqa: BLE001 - network and decode errors alike
+            raise SourceError(f"DocDB aggregate failed: {err}") from err
+        if not isinstance(batch, list):
+            raise SourceError(f"DocDB returned {type(batch).__name__}, not a list of records")
+        results += batch
+        if page is None or len(batch) < page:
+            return results
 
 
 def parse_name(name: str) -> dict[str, str] | None:

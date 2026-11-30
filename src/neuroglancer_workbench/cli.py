@@ -13,6 +13,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from neuroglancer_workbench.atlas import cli as atlas_cli
 from neuroglancer_workbench.engine import (
     DirSource,
     EngineError,
@@ -857,6 +858,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--redo", action="store_true", help="recapture cases that already have a screenshot"
     )
     shots.set_defaults(func=_eval_shots)
+    atlas_cli.add_parser(groups)
     return parser
 
 

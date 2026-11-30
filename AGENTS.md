@@ -11,6 +11,9 @@ project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
   tests.
 - `src/neuroglancer_workbench/cli.py`: the `ngw` command.
 - `src/neuroglancer_workbench/evals/`: agent eval harness (cases, checks, models, runner); `ngw eval run`.
+- `src/neuroglancer_workbench/atlas/`: the link atlas (DocDB catalog, S3 view discovery, features, thumbnails,
+  layouts); `ngw atlas`. See [docs/atlas.md](docs/atlas.md).
+- `src/neuroglancer_workbench/app/`: web pages (the atlas page; later the in-app chat panel).
 - `projects/<id>/`: project packs. The engine must never hard-code a project.
 - `tests/`: engine tests. `tests/conftest.py` holds a minimal pack that tests mutate.
 
