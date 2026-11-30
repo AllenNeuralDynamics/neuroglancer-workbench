@@ -157,9 +157,9 @@ function draw() {
       if (dim && hit !== pass) continue;
       const [x, y] = toScreen(p.xy[state.layout]);
       if (x < -10 || y < -10 || x > r.width + 10 || y > r.height + 10) continue;
-      ctx.globalAlpha = dim && !hit ? 0.12 : 0.85;
-      ctx.fillStyle = state.colors[catOf(p)] || OTHER;
-      ctx.beginPath(); ctx.arc(x, y, radius, 0, 2 * Math.PI); ctx.fill();
+      ctx.globalAlpha = dim && !hit ? 0.35 : 0.85;
+      ctx.fillStyle = dim && !hit ? "#3a3f46" : (state.colors[catOf(p)] || OTHER);
+      ctx.beginPath(); ctx.arc(x, y, dim && !hit ? radius * 0.7 : radius, 0, 2 * Math.PI); ctx.fill();
     }
   }
   ctx.globalAlpha = 1;
@@ -201,8 +201,11 @@ function showTip(p, ev) {
 function select(p) {
   state.selected = p; draw();
   if (!p) return;
-  const views = (p.views || []).map(v =>
-    `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.kind)}</a> <span class="meta">${esc(v.path)}</span></li>`).join("");
+  const base = p.ng_url.split("#!")[0];
+  const views = (p.views || []).map(v => {
+    const url = v.url || `${base}#!${p.location}/${v.path}`;
+    return `<li><a href="${esc(url)}" target="_blank" rel="noopener">${esc(v.kind)}</a> <span class="meta">${esc(v.path)}</span></li>`;
+  }).join("");
   $("detail").innerHTML = `<div class="name" style="font-weight:600;word-break:break-all">${esc(p.name)}</div>` +
     (p.thumb ? `<img src="${esc(p.thumb)}" alt="" style="margin-top:8px">` : "") +
     `<a class="btn" href="${esc(p.ng_url)}" target="_blank" rel="noopener">Open in Neuroglancer</a>` +

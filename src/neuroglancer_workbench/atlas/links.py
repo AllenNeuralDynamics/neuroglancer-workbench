@@ -20,10 +20,11 @@ from urllib.parse import quote, urlparse
 import numpy as np
 
 from neuroglancer_workbench.engine.sources import DataSource, SourceError, read_json
-from neuroglancer_workbench.engine.state import state_url
+from neuroglancer_workbench.engine.state import PANEL_PIXELS, dimensions, state_url
 from neuroglancer_workbench.engine.zarr import (
     central_chunk,
     coarsest_level,
+    extent_um,
     level_shape,
     voxel_size_um,
 )
@@ -237,7 +238,8 @@ def summarize_state(state: dict[str, Any]) -> dict[str, Any]:
         if kind in counts:
             counts[kind] += 1
         url = layer_url(layer.get("source"))
-        if kind == "image" and url and ".zarr" in url:
+        remote = bool(url) and url.startswith(("s3://", "gs://", "http://", "https://"))
+        if kind == "image" and remote and ".zarr" in url:
             sources.append([str(layer.get("name", "")), url])
     steps = []
     for axis, value in (state.get("dimensions") or {}).items():
@@ -344,7 +346,20 @@ def synthesize_fused(
             "shaderControls": {"normalized": {"range": rng}},
             "visible": nm != 405 or len(channels) == 1,
         })
-    return {"layers": layers, "layout": "xy", "showScaleBar": True}
+    state: dict[str, Any] = {"layers": layers, "layout": "xy", "showScaleBar": True}
+    # Global dimensions in µm, centred on the volume; without them Neuroglancer slices the
+    # store's leading axes (t, c).
+    first = f"{location}/image_tile_fusing/fused/{channels[0]}"
+    try:
+        axes = [a["name"] for a in read_json(source, f"{first}/.zattrs")["multiscales"][0]["axes"]]
+        bounds = extent_um(source, first)
+        state["dimensions"] = dimensions(axes)
+        center = [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
+        state["position"] = [*center, *([0.5] * (len(state["dimensions"]) - 3))]
+        state["crossSectionScale"] = (bounds["x"][1] - bounds["x"][0]) / PANEL_PIXELS
+    except (SourceError, KeyError, IndexError, TypeError):
+        pass
+    return state
 
 
 def pointer_link(location: str, path: str) -> str:
@@ -446,8 +461,10 @@ def discover(
             if state is None or best["path"] != "synthesized:fused":
                 state = read_json(source, f"{location}/{best['path']}")
             row.update(summarize_state(state))
-            if row["voxel_um"] is None and row["image_sources"]:
-                # States without global dimensions: take the voxel size from the first store.
+            synthesized = best["path"].startswith("synthesized:")
+            if (row["voxel_um"] is None or synthesized) and row["image_sources"]:
+                # Synthesized states use 1 µm global units, and some saved states have no
+                # global dimensions: take the voxel size from the first store instead.
                 try:
                     sizes = voxel_size_um(source, row["image_sources"][0][1], 0)
                     row["voxel_um"] = min(sizes.values())
@@ -482,9 +499,9 @@ def update_links(
     workers: int = 16,
     full: bool = False,
 ) -> list[dict[str, Any]]:
-    """Refresh ``links.parquet`` for assets not yet indexed (or all, with ``full``).
+    """Refresh ``links.parquet`` for given assets not yet indexed (all of them with ``full``).
 
-    Rows with an ``error`` are retried on the next run.
+    Rows with an ``error`` are retried on the next run. Rows of other assets are kept.
 
     Parameters
     ----------
@@ -499,17 +516,16 @@ def update_links(
     workers : int
         Threads.
     full : bool
-        Re-index every asset.
+        Re-index every given asset.
 
     Returns
     -------
     list[dict]
         Link rows for the given assets.
     """
-    names = {a["name"] for a in assets}
-    held = (
-        {} if full else {r["name"]: r for r in read_rows(directory / LINKS) if not r.get("error")}
-    )
-    todo = [a for a in assets if a["name"] not in held]
+    given = {a["name"] for a in assets}
+    held = {r["name"]: r for r in read_rows(directory / LINKS)}
+    todo = [a for a in assets if full or a["name"] not in held or held[a["name"]].get("error")]
     results = parallel(lambda a: discover(a, source, fetch), todo, workers, "links")
-    return collect(directory / LINKS, held, results, names, ("views", "image_sources"))
+    rows = collect(directory / LINKS, held, results, set(held) | given, ("views", "image_sources"))
+    return [r for r in rows if r["name"] in given]

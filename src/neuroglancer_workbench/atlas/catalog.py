@@ -240,15 +240,15 @@ def update_catalog(
     unknown = [f for f in families if f not in FAMILIES]
     if unknown:
         raise KeyError(f"unknown families {unknown}; known: {sorted(FAMILIES)}")
-    rows = {} if full else {r["name"]: r for r in read_rows(directory / ASSETS)}
+    rows = {r["name"]: r for r in read_rows(directory / ASSETS)}
     fetched = 0
     for family in families:
-        held = [r["last_modified"] or "" for r in rows.values() if r["family"] == family]
-        since = max(held) if held and limit is None else None
-        records = aggregate(query(family, since, limit), post=post)
-        if limit is not None:
+        if full or limit is not None:
             for name in [n for n, r in rows.items() if r["family"] == family]:
                 del rows[name]
+        held = [r["last_modified"] or "" for r in rows.values() if r["family"] == family]
+        since = max(held) if held else None
+        records = aggregate(query(family, since, limit), post=post)
         for record in records:
             row = flatten(record, family)
             if row:
@@ -260,8 +260,13 @@ def update_catalog(
     return out, fetched
 
 
+# Driver (or transgene) gene -> labelled class; matched case-insensitively at the gene's start.
 CLASS_RULES: list[tuple[str, str]] = [
-    (r"Slc32a1|Gad1|Gad2|Vgat|Dlx[56]|Sst|Pvalb|Vip|Lamp5|Ndnf|Htr3a|Npy|Cck", "inhibitory"),
+    (
+        r"Slc32a1|Gad1|Gad2|Vgat|Dlx[56]|Sst|Pvalb|Vip|Lamp5|Ndnf|Htr3a|Npy|Cck|Chodl"
+        r"|Drd1|Drd2|Adora2a|Pdyn|Penk|Prkcd",
+        "inhibitory",
+    ),
     (
         r"Slc17a[67]|Emx1|Cux2|Rorb|Scnn1a|Rbp4|Tlx3|Sim1|Fezf2|Ntsr1|Nr5a1|Tle4|Camk2a|Vglut",
         "excitatory",
@@ -269,8 +274,32 @@ CLASS_RULES: list[tuple[str, str]] = [
     (r"Dbh|Th-|Slc6a3|Dat|Chat|Slc6a4|Sert|Tph2|Slc18a3", "neuromodulatory"),
     (r"Aldh1l1|Gfap|Olig2|Pdgfra|Cx3cr1|Sox10", "glia"),
     (r"Snap25|Syn1|Baf53b|Elavl", "pan-neuronal"),
+    (r"Fos|Arc-|Npas4", "activity-tagged"),
 ]
-_DRIVER = re.compile(r"([A-Za-z][\w.]*?)-(?:[\w]+-)*?(?:Cre|CreERT2|Flp|FlpO|Dre|tTA)\b")
+_DRIVER = re.compile(
+    r"([A-Za-z][\w.]*?)-(?:[\w]+-)*?i?(?:CreERT2|CreER|Cre|FlpO|Flp|Dre|tTA)(?![A-Za-z0-9])"
+)
+# Cre-dependent reporters with no driver: cells are labelled by injected Cre (or not at all).
+_REPORTER = re.compile(r"\b(Ai\d+|Oi\d+|RCL-|TIT2L|TICL|H11-)", re.IGNORECASE)
+
+
+def _rule(gene: str) -> str | None:
+    """Return the labelled class of a driver or transgene gene.
+
+    Parameters
+    ----------
+    gene : str
+        Gene symbol (e.g. ``Slc32a1``, ``VGAT``).
+
+    Returns
+    -------
+    str or None
+        Class, or None when no rule matches.
+    """
+    for pattern, label in CLASS_RULES:
+        if re.match(pattern, gene + "-", re.IGNORECASE):
+            return label
+    return None
 
 
 def genotype_class(genotype: str | None) -> tuple[str, str | None]:
@@ -285,18 +314,22 @@ def genotype_class(genotype: str | None) -> tuple[str, str | None]:
     -------
     tuple[str, str or None]
         Labelled class (``inhibitory``, ``excitatory``, ``neuromodulatory``, ``glia``,
-        ``pan-neuronal``, ``wild-type``, ``other`` or ``unknown``) and the driver gene.
+        ``pan-neuronal``, ``activity-tagged``, ``reporter-only``, ``wild-type``, ``other`` or
+        ``unknown``) and the driver gene.
     """
     if not genotype or not str(genotype).strip():
         return "unknown", None
-    text = str(genotype)
+    text = str(genotype).strip()
     driver_match = _DRIVER.search(text)
-    driver = driver_match.group(1) if driver_match else None
-    if driver:
-        for pattern, label in CLASS_RULES:
-            if re.match(pattern, driver + "-"):
-                return label, driver
-        return "other", driver
-    if re.fullmatch(r"\s*(wt|WT|wild[- ]?type)(/(wt|WT))?\s*", text):
+    if driver_match:
+        driver = driver_match.group(1)
+        return _rule(driver) or "other", driver
+    if re.fullmatch(r"(wt|WT|wild[- ]?type)(/(wt|WT))?", text):
         return "wild-type", None
+    transgene = re.match(r"([A-Za-z][A-Za-z0-9]*)-", text)
+    label = _rule(transgene.group(1)) if transgene else None
+    if transgene and label:  # a transgene without Cre, e.g. VGAT-ChR2-YFP
+        return label, transgene.group(1)
+    if _REPORTER.search(text):
+        return "reporter-only", None
     return "other", None

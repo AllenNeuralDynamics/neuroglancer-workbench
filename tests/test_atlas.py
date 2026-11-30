@@ -508,8 +508,12 @@ def test_genotype_class() -> None:
     assert catalog.genotype_class("Ai14(RCL-tdT)/wt;Rorb-IRES2-Cre/wt") == ("excitatory", "Rorb")
     assert catalog.genotype_class("Dbh-CreERT2/wt") == ("neuromodulatory", "Dbh")
     assert catalog.genotype_class("Calb2-IRES-Cre/wt") == ("other", "Calb2")
+    assert catalog.genotype_class("Slc6a3-IRES-Cre_Bkmn/wt") == ("neuromodulatory", "Slc6a3")
+    assert catalog.genotype_class("Fos2A-iCreER/wt;Ai75(RCL-nT)/wt") == ("activity-tagged", "Fos2A")
+    assert catalog.genotype_class("VGAT-ChR2-YFP/wt") == ("inhibitory", "VGAT")
     assert catalog.genotype_class("wt/wt") == ("wild-type", None)
-    assert catalog.genotype_class("Ai14(RCL-tdT)/wt") == ("other", None)
+    assert catalog.genotype_class("Ai14(RCL-tdT)/wt ") == ("reporter-only", None)
+    assert catalog.genotype_class("Foo-Bar/wt") == ("other", None)
     assert catalog.genotype_class(" ") == ("unknown", None)
 
 
@@ -533,6 +537,8 @@ def test_catalog(tmp_path: Path) -> None:
     rows, fetched = catalog.update_catalog(tmp_path, ["hcr"], post=fake_post(calls), limit=1)
     assert fetched == 1 and {r["name"] for r in rows} == {HCR, SS, SS_EMPTY}
     assert {"$limit": 1} in calls[-1]
+    rows, fetched = catalog.update_catalog(tmp_path, ["hcr"], post=fake_post(calls), full=True)
+    assert fetched == 2 and len(rows) == 4  # a full refresh of one family keeps the others
     with pytest.raises(KeyError, match="unknown families"):
         catalog.update_catalog(tmp_path, ["nope"], post=fake_post(calls))
 
@@ -550,9 +556,10 @@ def test_links_helpers() -> None:
     summary = links.summarize_state({
         "dimensions": {"x": [0.5, "um"], "c": [1, ""], "z": [1, "furlong"]},
         "layers": {"img": {"type": "image", "source": "zarr://s3://b/a.zarr"},
+                   "local": {"type": "image", "source": "/allen/scratch/a.zarr"},
                    "pts": {"type": "annotation", "source": "local://annotations"}},
     })  # fmt: skip
-    assert summary == {"n_image": 1, "n_segmentation": 0, "n_annotation": 1,
+    assert summary == {"n_image": 2, "n_segmentation": 0, "n_annotation": 1,
                        "image_sources": [["img", "s3://b/a.zarr"]], "voxel_um": 0.5}  # fmt: skip
     assert links.summarize_state({})["voxel_um"] is None
 
@@ -583,6 +590,9 @@ def test_discover(built: dict[str, Any]) -> None:
     state = json.loads(urllib.parse.unquote(hcr["ng_url"].split("#!", 1)[1]))
     assert [layer["visible"] for layer in state["layers"]] == [False, True]
     assert state["layers"][1]["shaderControls"]["normalized"]["range"][1] > 1
+    assert list(state["dimensions"])[:3] == ["x", "y", "z"]
+    assert state["position"] == [2.0, 2.0, 4.0, 0.5, 0.5] and state["crossSectionScale"] == 4 / 800
+    assert hcr["voxel_um"] == 0.5  # from the store, as the state has no global dimensions
 
 
 def test_discover_edges(tmp_path: Path) -> None:
@@ -591,6 +601,7 @@ def test_discover_edges(tmp_path: Path) -> None:
     source = MemorySource(files)
     state = links.synthesize_fused(f"{B}/{HCR}", ["channel_405.zarr"], {}, source)
     assert state["layers"][0]["visible"] and state["layers"][0]["name"] == "CH_405"
+    assert "dimensions" not in links.synthesize_fused(f"{B}/x", ["channel_488.zarr"], {}, source)
     assert links._contrast(source, "s3://b/missing.zarr") is None
     ome_store(files, "s3://b/zero.zarr", np.zeros((1, 1, 1, 2, 2), dtype="<u2"), (1, 1, 1, 2, 2))
     files["s3://b/zero.zarr/0/0/0/0/0/0"] = numcodecs.get_codec({"id": "zlib", "level": 1}).encode(
@@ -608,6 +619,10 @@ def test_discover_edges(tmp_path: Path) -> None:
     counting = lambda url: calls.append(url) or s3_fetch(files)(url)  # noqa: E731
     links.update_links(tmp_path, assets, source, counting, workers=1)
     assert all("nope" in c for c in calls)  # only the failed asset is listed again
+    assert [
+        r["name"] for r in links.update_links(tmp_path, [bad], source, counting, full=True)
+    ] == ["x"]
+    assert {r["name"] for r in store.read_rows(tmp_path / store.LINKS)} == {HCR, "x"}  # others kept
     # A fused view without global dimensions whose store can't be read: no voxel size.
     files[f"{B}/H2/fused_ng.json"] = json.dumps({
         "layers": [{"type": "image", "name": "CH_488", "source": "zarr://s3://b/missing.zarr"}]
@@ -622,7 +637,7 @@ def test_features(built: dict[str, Any]) -> None:
     """Scale, content and thumbnail features per family."""
     rows = by_name(built["features"])
     ss = rows[SS]
-    assert ss["labelled_class"] == "excitatory" and ss["n_cells"] == 50
+    assert ss["n_cells"] == 50
     assert store.loads(ss["ccf"]) == {"Isocortex": 0.6, "TH": 0.2, "other": 0.2}
     assert ss["quantified_channels"] == ["Ex_488_Em_525"]
     assert ss["extent_um"] == [8.0, 4.5, 4.5] and ss["scale_tier"] == "cell"
@@ -633,7 +648,7 @@ def test_features(built: dict[str, Any]) -> None:
     assert hcr["genes"] == ["Sst"] and hcr["n_spots"] == 12 and hcr["n_cells"] == 42
     assert store.loads(hcr["spots_by_gene"]) == {"Sst": 8, "Vip": 4}
     assert hcr["thumb"] and hcr.get("thumb_space") is None
-    assert rows[HCR_OLD]["n_cells"] is None and rows[SS_EMPTY]["labelled_class"] == "wild-type"
+    assert rows[HCR_OLD]["n_cells"] is None and "labelled_class" not in rows[SS_EMPTY]
 
 
 def test_feature_helpers(built: dict[str, Any]) -> None:
@@ -723,7 +738,7 @@ def test_update_features_incremental(built: dict[str, Any]) -> None:
         full=True,
         workers=1,
     )
-    assert by_name(rows)[SS].get("thumb") is None  # a full run without thumbnails drops them
+    assert by_name(rows)[SS]["thumb"]  # a full run without thumbnails keeps the held ones
     held = by_name(store.read_rows(directory / store.FEATURES))
     held[SS].update(thumb="thumbs/kept.png", version=0)
     store.write_rows(directory / store.FEATURES, list(held.values()))
@@ -768,6 +783,10 @@ def test_embed(built: dict[str, Any]) -> None:
         built["dir"], built["assets"], built["links"], built["features"], embed.pca2, "pca"
     )
     assert name == "pca" and {r["name"] for r in rows} == {HCR, SS}
+    assert (
+        by_name(rows)[SS]["labelled_class"] == "excitatory"
+        and by_name(rows)[HCR]["cre_driver"] == "Slc32a1"
+    )
     for layout in [*embed.LAYOUTS, "scale"]:
         points = [(r[f"x_{layout}"], r[f"y_{layout}"]) for r in rows]
         assert all(0 <= v <= 1 for p in points for v in p), layout

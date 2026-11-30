@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from .catalog import genotype_class
 from .features import DIVISIONS, SCALE_TIERS
 from .links import views_of
 from .store import ATLAS, loads, write_rows
@@ -291,7 +292,14 @@ def merge(
         if not link.get("ng_url"):
             continue
         row = {**asset, **link, **(by_feature.get(asset["name"]) or {})}
-        row["views"] = [{k: v[k] for k in ("kind", "path", "url")} for v in views_of(link)]
+        # Derived here, not stored with the features, so new rules apply on every embed.
+        row["labelled_class"], row["cre_driver"] = genotype_class(asset.get("genotype"))
+        # Pointer links are rebuilt from location + path on the page; only inline ones are kept.
+        row["views"] = [
+            {"kind": v["kind"], "path": v["path"]}
+            | ({"url": v["url"]} if v["path"].startswith("synthesized:") else {})
+            for v in views_of(link)
+        ]
         row["image_features"] = loads(row.get("image_features"), None)
         rows.append(row)
     return rows
@@ -342,8 +350,9 @@ def embed(
         _store(rows, layout, _unit(points))
     scale = np.array([[r.get("log_voxel"), r.get("log_extent")] for r in rows], dtype=float)
     _store(rows, "scale", _unit(scale))
-    write_rows(directory / ATLAS, [_public(r) for r in rows], json_columns=("views",))
-    return rows, reducer_name or "custom"
+    public = [_public(r) for r in rows]
+    write_rows(directory / ATLAS, public, json_columns=("views",))
+    return public, reducer_name or "custom"
 
 
 def _store(rows: list[dict[str, Any]], layout: str, points: np.ndarray) -> None:

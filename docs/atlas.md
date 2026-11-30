@@ -62,9 +62,12 @@ Not yet included: exaSPIM (no saved views; ~25 assets have `fused.zarr`, so view
 | **D · appearance** | 12-bin radial power spectrum (texture and scale), 8-bin intensity histogram of tissue, tissue fraction, aspect ratio | the thumbnail's projection |
 
 - **Labelled class** comes from the Cre driver in the genotype: `Slc32a1`, `Gad2`, `Sst`, `Pvalb`, `Vip`, … →
-  inhibitory; `Slc17a7`, `Rorb`, `Cux2`, `Emx1`, … → excitatory; `Dbh`, `Th`, `Chat`, … → neuromodulatory;
-  `Snap25` → pan-neuronal; `wt/wt` → wild-type. For HCR this separates mice with GFP in inhibitory and in
-  excitatory neurons. Rules are in `atlas/catalog.py:CLASS_RULES`.
+  inhibitory (including striatal `Drd1`, `Drd2`, `Adora2a`); `Slc17a7`, `Rorb`, `Cux2`, `Emx1`, … →
+  excitatory; `Dbh`, `Th`, `Slc6a3`, `Chat`, … → neuromodulatory; `Snap25` → pan-neuronal; `Fos` →
+  activity-tagged. Transgenes without Cre count too (`VGAT-ChR2-YFP` → inhibitory). Reporters without a driver
+  (`Ai14`, `RCL-H2B-GFP`) are `reporter-only`: their cells are labelled by injected Cre. `wt/wt` → wild-type.
+  For HCR this separates mice with GFP in inhibitory and in excitatory neurons. The class is derived when
+  layouts are computed, so rule changes (`atlas/catalog.py:CLASS_RULES`) need only `ngw atlas embed`.
 - **Cells:** SmartSPIM sums the counted cells over quantified channels. HCR uses the highest `cell_id` in
   `unmixed_cell_by_gene.csv` (cells with spots), read from the file's last 2 KB.
 - **Spots:** HCR sums `kept_spots` over genes in the unmixing summary tables (`round_-1` is skipped; it repeats

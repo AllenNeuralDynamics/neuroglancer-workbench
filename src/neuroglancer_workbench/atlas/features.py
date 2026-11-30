@@ -25,7 +25,6 @@ from neuroglancer_workbench.engine.sources import DataSource, SourceError, read_
 from neuroglancer_workbench.engine.zarr import extent_um
 
 from . import thumbs
-from .catalog import genotype_class
 from .links import Fetch, _genes, list_prefix
 from .store import FEATURES, collect, loads, parallel, read_rows
 
@@ -278,14 +277,7 @@ def extract(
     dict
         Feature row (``name``, ``version`` and the block fields; ``errors`` lists failures).
     """
-    labelled, driver = genotype_class(asset.get("genotype"))
-    row: dict[str, Any] = {
-        "name": asset["name"],
-        "version": VERSION,
-        "labelled_class": labelled,
-        "cre_driver": driver,
-        "errors": [],
-    }
+    row: dict[str, Any] = {"name": asset["name"], "version": VERSION, "errors": []}
     link = link or {}
     folders = list(loads(link.get("folders"), []))
     voxel = link.get("voxel_um")
@@ -429,7 +421,7 @@ def update_features(
     workers : int
         Threads.
     full : bool
-        Recompute everything.
+        Recompute every given asset (held thumbnails are kept when ``with_thumbs`` is off).
 
     Returns
     -------
@@ -437,7 +429,7 @@ def update_features(
         Feature rows for the given assets.
     """
     by_link = {r["name"]: r for r in links}
-    held = {} if full else {r["name"]: r for r in read_rows(directory / FEATURES)}
+    held = {r["name"]: r for r in read_rows(directory / FEATURES)}
 
     def stale(asset: dict[str, Any]) -> bool:
         """Return whether an asset's features need computing.
@@ -463,7 +455,7 @@ def update_features(
 
     divisions = load_divisions(source) if any(a["family"] == "smartspim" for a in assets) else {}
     thumb_dir = directory / "site" / "thumbs" if with_thumbs else None
-    todo = [a for a in assets if stale(a)]
+    todo = [a for a in assets if full or stale(a)]
 
     def one(asset: dict[str, Any]) -> dict[str, Any]:
         """Compute one asset's features, keeping a held thumbnail when not making new ones.
@@ -487,5 +479,6 @@ def update_features(
         return row
 
     results = parallel(one, todo, workers, "features")
-    names = {a["name"] for a in assets}
-    return collect(directory / FEATURES, held, results, names, ("ccf", "spots_by_gene"))
+    given = {a["name"] for a in assets}
+    rows = collect(directory / FEATURES, held, results, set(held) | given, ("ccf", "spots_by_gene"))
+    return [r for r in rows if r["name"] in given]
