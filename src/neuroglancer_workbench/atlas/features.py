@@ -332,7 +332,7 @@ def extract(
     link = link or {}
     folders = list(loads(link.get("folders"), []))
     voxel = link.get("voxel_um")
-    # Saved states may end store URLs with "/" (PLACE); links indexed before that was handled kept it.
+    # Saved PLACE states end store URLs with "/"; older link rows still hold it.
     sources = [[n, u.rstrip("/")] for n, u in loads(link.get("image_sources"), []) or []]
     extent = None
     if sources:
