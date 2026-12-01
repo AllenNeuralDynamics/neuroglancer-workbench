@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AIND Neuroglancer atlas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #d8dde3; --dim: #8a94a0; --accent: #5aa9e6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-columns: 250px 1fr 320px; height: 100%; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 12px; overflow: auto; }
+  #detail { border-right: 0; border-left: 1px solid var(--line); }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 16px 0 6px; }
+  label { display: block; margin: 3px 0; cursor: pointer; }
+  select, input[type=search] { width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
+  .meta { color: var(--dim); font-size: 11px; }
+  #legend div { display: flex; align-items: center; gap: 6px; margin: 2px 0; cursor: pointer; }
+  #legend div.off { opacity: .35; }
+  #legend span.sw { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  #legend span.n { margin-left: auto; color: var(--dim); }
+  main { position: relative; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #tip { position: absolute; pointer-events: none; background: rgba(16,19,23,.95); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px; max-width: 280px; display: none; z-index: 2; }
+  #tip img, #detail img { width: 100%; image-rendering: pixelated; border-radius: 4px; background: #000; }
+  #tip .name { font-weight: 600; word-break: break-all; }
+  #status { position: absolute; left: 10px; bottom: 8px; color: var(--dim); font-size: 11px; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 4px; vertical-align: top; border-bottom: 1px solid var(--line); word-break: break-word; }
+  td:first-child { color: var(--dim); white-space: nowrap; }
+  a.btn, button { display: block; text-align: center; background: var(--accent); color: #fff; text-decoration: none;
+    border: 0; border-radius: 4px; padding: 7px; margin: 8px 0; font-weight: 600; cursor: pointer; width: 100%; }
+  ul.views { padding-left: 16px; margin: 4px 0; }
+  ul.views a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>Neuroglancer atlas</h1>
+    <div class="meta" id="summary"></div>
+    <h2>Layout</h2>
+    <select id="layout"></select>
+    <div class="meta" id="layoutHelp"></div>
+    <h2>Colour by</h2>
+    <select id="colorBy"></select>
+    <h2>Filter</h2>
+    <input type="search" id="search" placeholder="name, mouse, gene, genotype…">
+    <label><input type="checkbox" id="latest" checked> newest processing per acquisition</label>
+    <label><input type="checkbox" id="thumbsOnly"> with thumbnails only</label>
+    <h2>Legend</h2>
+    <div id="legend"></div>
+  </aside>
+  <main>
+    <canvas id="plot"></canvas>
+    <div id="tip"></div>
+    <div id="status"></div>
+  </main>
+  <aside id="detail"><div class="meta">Click a point to see its views.</div></aside>
+</div>
+<script>
+const DATA = /*__ATLAS_DATA__*/null;
+const PALETTE = ["#4e79a7","#f28e2b","#e15759","#76b7b2","#59a14f","#edc948","#b07aa1","#ff9da7","#9c755f",
+  "#bab0ac","#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#17becf","#bcbd22","#7f7f7f"];
+const OTHER = "#555b63";
+const COLOR_FIELDS = {family: "Dataset family", project_name: "Project", labelled_class: "Labelled cells (genotype)",
+  cre_driver: "Driver line", scale_tier: "Scale", kind: "Best view", subject_id: "Mouse", species: "Species"};
+const LAYOUT_HELP = {
+  all: "Metadata, scale, content and appearance together.",
+  content: "Metadata, scale (voxel, extent, cells, spots) and content (CCF fingerprint, genes).",
+  metadata: "Project, genotype, injections, age.",
+  appearance: "Image features of the thumbnails only.",
+  scale: "x: log voxel size, y: log imaged volume (no projection)."};
+const $ = id => document.getElementById(id);
+const canvas = $("plot"), ctx = canvas.getContext("2d"), tip = $("tip");
+const state = {layout: DATA.layouts[0], colorBy: "family", hidden: new Set(), query: "", selected: null,
+  view: {x: 0, y: 0, k: 1}, colors: {}};
+let visible = [];
+
+function fmt(v) {
+  if (v === null || v === undefined || v === "") return "–";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "–";
+  if (typeof v === "number") return Math.abs(v) >= 1e4 ? v.toLocaleString() : (Number.isInteger(v) ? v : v.toPrecision(3));
+  return String(v);
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+function catOf(p) { const v = p[state.colorBy]; return v === null || v === undefined || v === "" ? "(none)" : String(v); }
+
+function setup() {
+  for (const name of DATA.layouts) $("layout").add(new Option(name, name));
+  for (const [k, v] of Object.entries(COLOR_FIELDS)) $("colorBy").add(new Option(v, k));
+  $("summary").textContent = `${DATA.points.length.toLocaleString()} datasets · ${DATA.reducer} · ${DATA.generated}`;
+  $("layout").onchange = e => { state.layout = e.target.value; fit(); refresh(); };
+  $("colorBy").onchange = e => { state.colorBy = e.target.value; state.hidden.clear(); refresh(); };
+  $("search").oninput = e => { state.query = e.target.value.trim().toLowerCase(); refresh(); };
+  $("latest").onchange = refresh; $("thumbsOnly").onchange = refresh;
+  window.onresize = () => { resize(); draw(); };
+  resize(); fit(); refresh();
+}
+
+function passesFilters(p) {
+  if ($("latest").checked && p.latest === false) return false;
+  if ($("thumbsOnly").checked && !p.thumb) return false;
+  return Boolean(p.xy[state.layout]);
+}
+function passes(p) { return passesFilters(p) && !state.hidden.has(catOf(p)); }
+function matches(p) {
+  if (!state.query) return true;
+  const hay = [p.name, p.subject_id, p.project_name, p.genotype, p.cre_driver, (p.genes || []).join(" "),
+    (p.injection_targets || []).join(" "), (p.injection_materials || []).join(" ")].join(" ").toLowerCase();
+  return state.query.split(/\s+/).every(t => hay.includes(t));
+}
+
+function refresh() {
+  const counts = {};
+  for (const p of DATA.points) if (passesFilters(p)) counts[catOf(p)] = (counts[catOf(p)] || 0) + 1;
+  const cats = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  state.colors = {};
+  cats.forEach(([c], i) => state.colors[c] = c === "(none)" || i >= PALETTE.length ? OTHER : PALETTE[i]);
+  $("legend").innerHTML = cats.map(([c, n]) =>
+    `<div data-c="${esc(c)}" class="${state.hidden.has(c) ? "off" : ""}"><span class="sw" style="background:${state.colors[c]}"></span>` +
+    `<span>${esc(c)}</span><span class="n">${n}</span></div>`).join("");
+  for (const el of $("legend").children) el.onclick = () => {
+    const c = el.dataset.c; state.hidden.has(c) ? state.hidden.delete(c) : state.hidden.add(c); refresh(); };
+  visible = DATA.points.filter(passes);
+  const unplaced = DATA.points.filter(p => !p.xy[state.layout]).length;
+  const hits = state.query ? visible.filter(matches).length : null;
+  $("status").textContent = `${visible.length.toLocaleString()} shown` + (hits !== null ? ` · ${hits} match` : "") +
+    (unplaced ? ` · ${unplaced} not placed in this layout` : "") + " · drag to pan, wheel to zoom, double-click to reset";
+  $("layoutHelp").textContent = LAYOUT_HELP[state.layout] || "";
+  draw();
+}
+
+function resize() {
+  const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  canvas.width = r.width * d; canvas.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+function fit() { state.view = {x: 0, y: 0, k: 1}; }
+function toScreen(xy) {
+  const r = canvas.getBoundingClientRect(), pad = 30, s = Math.min(r.width, r.height) - 2 * pad;
+  const ox = (r.width - s) / 2, oy = (r.height - s) / 2;
+  const x = ox + xy[0] * s, y = oy + (1 - xy[1]) * s;
+  return [(x - r.width / 2) * state.view.k + r.width / 2 + state.view.x, (y - r.height / 2) * state.view.k + r.height / 2 + state.view.y];
+}
+function draw() {
+  const r = canvas.getBoundingClientRect();
+  ctx.clearRect(0, 0, r.width, r.height);
+  const radius = Math.max(2.5, Math.min(7, 3 * Math.sqrt(state.view.k)));
+  const dim = Boolean(state.query);
+  for (const pass of dim ? [false, true] : [true]) {
+    for (const p of visible) {
+      const hit = matches(p);
+      if (dim && hit !== pass) continue;
+      const [x, y] = toScreen(p.xy[state.layout]);
+      if (x < -10 || y < -10 || x > r.width + 10 || y > r.height + 10) continue;
+      ctx.globalAlpha = dim && !hit ? 0.35 : 0.85;
+      ctx.fillStyle = dim && !hit ? "#3a3f46" : (state.colors[catOf(p)] || OTHER);
+      ctx.beginPath(); ctx.arc(x, y, dim && !hit ? radius * 0.7 : radius, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+  if (state.selected && state.selected.xy[state.layout]) {
+    const [x, y] = toScreen(state.selected.xy[state.layout]);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, radius + 4, 0, 2 * Math.PI); ctx.stroke();
+  }
+}
+function nearest(ev) {
+  const r = canvas.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  let best = null, bd = 100;
+  for (const p of visible) {
+    if (state.query && !matches(p)) continue;
+    const [x, y] = toScreen(p.xy[state.layout]); const d = (x - mx) ** 2 + (y - my) ** 2;
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
+function rows(p) {
+  const fields = [["Project", p.project_name], ["Mouse", p.subject_id], ["Genotype", p.genotype],
+    ["Labelled", p.labelled_class], ["Age (days)", p.age_days], ["Acquired", p.acquired], ["Processed", p.processed],
+    ["Injections", p.injection_materials], ["Targets", p.injection_targets], ["Genes", p.genes],
+    ["Cells", p.n_cells], ["Spots", p.n_spots], ["Voxel (µm)", p.voxel_um], ["Extent (µm)", p.extent_um],
+    ["Channels", p.n_channels], ["Scale", p.scale_tier], ["Best view", p.kind]];
+  return "<table>" + fields.filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && !v.length))
+    .map(([k, v]) => `<tr><td>${k}</td><td>${esc(fmt(v))}</td></tr>`).join("") + "</table>";
+}
+function showTip(p, ev) {
+  if (!p) { tip.style.display = "none"; return; }
+  tip.innerHTML = (p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : "") + `<div class="name">${esc(p.name)}</div>` +
+    `<div class="meta">${esc(fmt(p.project_name))} · ${esc(fmt(p.labelled_class))} · ${esc(fmt(p.scale_tier))}</div>`;
+  const r = canvas.getBoundingClientRect();
+  let x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+  tip.style.display = "block";
+  if (x + 290 > r.width) x -= 310; if (y + tip.offsetHeight > r.height) y = r.height - tip.offsetHeight - 4;
+  tip.style.left = x + "px"; tip.style.top = Math.max(4, y) + "px";
+}
+function select(p) {
+  state.selected = p; draw();
+  if (!p) return;
+  const base = p.ng_url.split("#!")[0];
+  const views = (p.views || []).map(v => {
+    const url = v.url || `${base}#!${p.location}/${v.path}`;
+    return `<li><a href="${esc(url)}" target="_blank" rel="noopener">${esc(v.kind)}</a> <span class="meta">${esc(v.path)}</span></li>`;
+  }).join("");
+  $("detail").innerHTML = `<div class="name" style="font-weight:600;word-break:break-all">${esc(p.name)}</div>` +
+    (p.thumb ? `<img src="${esc(p.thumb)}" alt="" style="margin-top:8px">` : "") +
+    `<a class="btn" href="${esc(p.ng_url)}" target="_blank" rel="noopener">Open in Neuroglancer</a>` +
+    `<button id="copy">Copy link</button>` + rows(p) +
+    `<h2>All views (${(p.views || []).length})</h2><ul class="views">${views}</ul>` +
+    `<div class="meta">${esc(p.location || "")}</div>`;
+  $("copy").onclick = () => navigator.clipboard.writeText(p.ng_url).then(() => $("copy").textContent = "Copied");
+}
+
+let drag = null;
+canvas.onmousedown = ev => { drag = {x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y, moved: false}; };
+window.onmouseup = ev => {
+  if (drag && !drag.moved && ev.target === canvas) select(nearest(ev));
+  drag = null;
+};
+canvas.onmousemove = ev => {
+  if (drag) {
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    state.view.x = drag.vx + dx; state.view.y = drag.vy + dy; tip.style.display = "none"; draw(); return;
+  }
+  showTip(nearest(ev), ev);
+};
+canvas.onmouseleave = () => { tip.style.display = "none"; };
+canvas.ondblclick = () => { fit(); draw(); };
+canvas.onwheel = ev => {
+  ev.preventDefault();
+  const r = canvas.getBoundingClientRect(), f = Math.exp(-ev.deltaY * 0.0015);
+  const mx = ev.clientX - r.left - r.width / 2, my = ev.clientY - r.top - r.height / 2;
+  state.view.x = mx - (mx - state.view.x) * f; state.view.y = my - (my - state.view.y) * f; state.view.k *= f; draw();
+};
+setup();
+</script>
+</body>
+</html>

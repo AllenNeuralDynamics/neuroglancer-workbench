@@ -183,6 +183,19 @@ uv run ngw eval shots evals/results/<run>/results.jsonl --prefer haiku   # open 
 - **Offline vs online:** `--offline` reads the pack fixtures (fast, deterministic; renders note fallback contrast).
   Without it, tools read public S3 through the shared cache.
 
+## Link atlas
+
+`ngw atlas` indexes every SmartSPIM and HCR dataset that has a Neuroglancer view and draws them as a map, placed by
+metadata, scale, content and image features. Clicking a point opens its view. Design and features:
+[docs/atlas.md](docs/atlas.md).
+
+```bash
+uv sync --extra atlas                        # UMAP (without it, layouts use PCA)
+uv run ngw atlas build                       # DocDB + S3 -> <cache>/ngw-atlas/; reruns only fetch new assets
+uv run ngw atlas build --limit 20 --no-thumbs --out ../.cache/ngw-atlas-try   # quick try
+uv run ngw atlas serve --open                # http://127.0.0.1:8770/
+```
+
 ## Installation
 
 If you choose to clone the repository, you can install the package by running the following command from the root directory of the repository:

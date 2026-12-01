@@ -44,6 +44,9 @@ evals = [
     "anthropic>=0.60",
     "mcp>=2.0,<3",
 ]
+atlas = [
+    "umap-learn>=0.5.7",
+]
 
 [dependency-groups]
 dev = [

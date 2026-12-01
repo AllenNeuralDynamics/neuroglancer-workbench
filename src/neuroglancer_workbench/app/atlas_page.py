@@ -1,0 +1,149 @@
+"""The atlas page: an interactive map of datasets; clicking one opens its Neuroglancer view.
+
+The page is one static HTML file with the atlas inlined (so it also works from ``file://``) and a
+``thumbs/`` folder beside it. ``serve`` publishes the folder on localhost.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import math
+import webbrowser
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from neuroglancer_workbench.atlas.embed import LAYOUTS
+from neuroglancer_workbench.atlas.store import loads
+
+PLACEHOLDER = "/*__ATLAS_DATA__*/null"
+LAYOUT_ORDER = ["all", "content", "metadata", "appearance", "scale"]
+LIST_FIELDS = ("injection_materials", "injection_targets", "genes", "extent_um")
+
+
+def _clean(value: Any) -> Any:  # noqa: ANN401
+    """Make a value JSON-safe (NaN becomes null, JSON text in list fields is parsed).
+
+    Parameters
+    ----------
+    value : Any
+        Cell value.
+
+    Returns
+    -------
+    Any
+        Value for the page.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def page_data(rows: list[dict[str, Any]], reducer: str) -> dict[str, Any]:
+    """Shape atlas rows for the page.
+
+    Parameters
+    ----------
+    rows : list[dict]
+        Rows of ``atlas.parquet``.
+    reducer : str
+        Name of the projection used (``umap`` or ``pca``).
+
+    Returns
+    -------
+    dict
+        ``generated``, ``reducer``, ``layouts`` and ``points`` (each with ``xy`` per layout).
+    """
+    layouts = [name for name in LAYOUT_ORDER if name in LAYOUTS or name == "scale"]
+    points = []
+    for row in rows:
+        point = {
+            k: _clean(v) for k, v in row.items() if not k.startswith(("x_", "y_")) and k != "views"
+        }
+        for field in LIST_FIELDS:
+            point[field] = loads(point.get(field), None)
+        point["views"] = loads(row.get("views"), [])
+        point["xy"] = {
+            name: [row.get(f"x_{name}"), row.get(f"y_{name}")]
+            for name in layouts
+            if row.get(f"x_{name}") is not None and row.get(f"y_{name}") is not None
+        }
+        points.append(point)
+    return {
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "reducer": reducer,
+        "layouts": layouts,
+        "points": points,
+    }
+
+
+def build_page(site: Path, rows: list[dict[str, Any]], reducer: str) -> Path:
+    """Write ``index.html`` with the atlas inlined.
+
+    Parameters
+    ----------
+    site : Path
+        Site folder (thumbnails live in ``site/thumbs``).
+    rows : list[dict]
+        Rows of ``atlas.parquet``.
+    reducer : str
+        Projection name, shown on the page.
+
+    Returns
+    -------
+    Path
+        The page.
+    """
+    template = (
+        resources.files("neuroglancer_workbench.app").joinpath("atlas.html").read_text("utf-8")
+    )
+    data = json.dumps(page_data(rows, reducer), separators=(",", ":"), default=str)
+    data = data.replace("</", "<\\/")  # keep "</script>" out of the inline script
+    site.mkdir(parents=True, exist_ok=True)
+    page = site / "index.html"
+    page.write_text(template.replace(PLACEHOLDER, data), encoding="utf-8")
+    return page
+
+
+def serve(site: Path, port: int = 8770, open_browser: bool = False) -> ThreadingHTTPServer:
+    """Serve the site folder on localhost (call ``serve_forever`` on the result).
+
+    Parameters
+    ----------
+    site : Path
+        Site folder.
+    port : int
+        Port (0 picks a free one).
+    open_browser : bool
+        Open the page in the default browser.
+
+    Returns
+    -------
+    ThreadingHTTPServer
+        The bound server.
+    """
+    handler = functools.partial(_QuietHandler, directory=str(site))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"atlas: {url}", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    return server
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    """Static file handler that doesn't log every request."""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, ANN401
+        """Drop request logs.
+
+        Parameters
+        ----------
+        format : str
+            Log format.
+        *args : Any
+            Values.
+        """

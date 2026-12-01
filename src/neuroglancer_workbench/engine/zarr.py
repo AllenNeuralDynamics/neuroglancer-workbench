@@ -195,12 +195,123 @@ def central_chunk(source: DataSource, url: str, level: int) -> np.ndarray:
     array_url = f"{url}/{ms['datasets'][level]['path']}"
     meta = read_json(source, f"{array_url}/.zarray")
     index = [s // 2 // c for s, c in zip(meta["shape"], meta["chunks"])]
+    return _decode(source.read_bytes(_chunk_url(array_url, meta, index)), meta)
+
+
+def _chunk_url(array_url: str, meta: dict[str, Any], index: list[int]) -> str:
+    """Return the URL of one chunk.
+
+    Parameters
+    ----------
+    array_url : str
+        Array URL.
+    meta : dict
+        Parsed ``.zarray``.
+    index : list[int]
+        Chunk index per axis.
+
+    Returns
+    -------
+    str
+        Chunk URL.
+    """
     sep = meta.get("dimension_separator", ".")
-    raw = source.read_bytes(f"{array_url}/{sep.join(map(str, index))}")
+    return f"{array_url}/{sep.join(map(str, index))}"
+
+
+def _decode(raw: bytes, meta: dict[str, Any]) -> np.ndarray:
+    """Decode one stored chunk to a flat array.
+
+    Parameters
+    ----------
+    raw : bytes
+        Stored chunk.
+    meta : dict
+        Parsed ``.zarray`` (compressor, filters, dtype).
+
+    Returns
+    -------
+    np.ndarray
+        Values, flattened.
+    """
     data = numcodecs.get_codec(meta["compressor"]).decode(raw) if meta["compressor"] else raw
     for spec in reversed(meta.get("filters") or []):
         data = numcodecs.get_codec(spec).decode(data)
     return np.frombuffer(data, dtype=meta["dtype"])
+
+
+def level_shape(source: DataSource, url: str, level: int) -> list[int]:
+    """Return the array shape of one pyramid level.
+
+    Parameters
+    ----------
+    source : DataSource
+        Where to read from.
+    url : str
+        OME-Zarr store URL.
+    level : int
+        Pyramid level.
+
+    Returns
+    -------
+    list[int]
+        Shape, in the store's axis order.
+    """
+    ms = _multiscale(read_json(source, f"{url}/.zattrs"), url)
+    return list(read_json(source, f"{url}/{ms['datasets'][level]['path']}/.zarray")["shape"])
+
+
+def read_level(
+    source: DataSource, url: str, level: int, max_chunks: int = 64, chunks: DataSource | None = None
+) -> np.ndarray:
+    """Read a whole (coarse) pyramid level into memory.
+
+    Missing chunks are filled with the array's fill value, as zarr does.
+
+    Parameters
+    ----------
+    source : DataSource
+        Where to read metadata from.
+    url : str
+        OME-Zarr store URL.
+    level : int
+        Pyramid level.
+    max_chunks : int
+        Refuse levels stored in more chunks than this (pick a coarser level).
+    chunks : DataSource or None
+        Where to read chunks from (e.g. an uncached source); defaults to ``source``.
+
+    Returns
+    -------
+    np.ndarray
+        The level, in the store's axis order.
+
+    Raises
+    ------
+    SourceError
+        If the level has more than ``max_chunks`` chunks, or uses an unsupported layout.
+    """
+    ms = _multiscale(read_json(source, f"{url}/.zattrs"), url)
+    array_url = f"{url}/{ms['datasets'][level]['path']}"
+    meta = read_json(source, f"{array_url}/.zarray")
+    shape, size = meta["shape"], meta["chunks"]
+    if meta.get("order", "C") != "C":
+        raise SourceError(f"{array_url}: only C-order chunks are supported")
+    grid = [-(-s // c) for s, c in zip(shape, size)]
+    if int(np.prod(grid)) > max_chunks:
+        raise SourceError(f"{array_url} has {int(np.prod(grid))} chunks (> {max_chunks})")
+    fill = meta.get("fill_value") or 0
+    out = np.full(shape, fill, dtype=meta["dtype"])
+    reader = chunks or source
+    for index in np.ndindex(*grid):
+        try:
+            raw = reader.read_bytes(_chunk_url(array_url, meta, list(index)))
+        except SourceError:
+            continue  # zarr leaves chunks that hold only the fill value unwritten
+        block = _decode(raw, meta).reshape(size)
+        region = tuple(slice(i * c, min((i + 1) * c, s)) for i, c, s in zip(index, size, shape))
+        out[region] = block[tuple(slice(0, r.stop - r.start) for r in region)]
+    return out
 
 
 def percentile_range(values: np.ndarray, low: float, high: float) -> list[float]:
