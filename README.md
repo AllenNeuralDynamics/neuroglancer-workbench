@@ -198,6 +198,8 @@ uv run ngw atlas serve --open                # http://127.0.0.1:8770/
 
 ## Workbench app
 
+Full guide: [docs/app.md](docs/app.md) (tools, speed, panel, tests).
+
 `ngw app` serves one local page: a **Viewer** tab (the live Neuroglancer viewer), an **Atlas** tab, and an
 **assistant** chat beside them. Picking a dataset in the atlas and pressing *Open in viewer* loads its view in the
 live viewer; the header shows what is open, with a link to open it in a new tab.
