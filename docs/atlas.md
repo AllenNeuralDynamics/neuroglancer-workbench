@@ -127,9 +127,12 @@ so the `hcr` family already holds them.
   and 87 hold only metadata.
 - **Saved views:** they have no camera position; opened through the workbench they are centred and fit.
 - **Metadata gaps:**
-  - The expansion factor isn't recorded, so the map plots sample-space voxels (0.09–0.23 µm), not the
-    near-synapse scale in tissue.
+  - The expansion factor isn't recorded, so the atlas hardcodes 16× (`embed.EXPANSION`). Voxel sizes and extents
+    are divided by it at embed time (6–15 nm voxels in tissue), which puts PLACE in the synapse band. Changing the
+    factor needs only `ngw atlas embed`.
   - Protein targets are placeholders (`gene_0`…).
+  - Saved PLACE states end store URLs with `/`; the atlas strips it, since otherwise `…zarr//.zattrs` returns 404
+    and the extent is lost.
 
 **How these were chosen (2026-12-01).** The scores are, for each dataset, the share of its 15 nearest map
 neighbours that have the same project, labelled class or driver line.

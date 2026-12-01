@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from .catalog import genotype_class
-from .features import SCALE_TIERS
+from .features import SCALE_TIERS, scale_tier
 from .links import views_of
 from .store import ATLAS, loads, write_rows
 
@@ -56,6 +56,9 @@ SCALE_BAND_MAX = 0.3  # … up to this width
 # Fixed axes of the scale layout (log10), so it reads as the synapse -> whole-brain continuum and
 # keeps its meaning as families are added: voxel size 1 nm – 300 µm, imaged volume 1e3 – 1e14 µm³.
 SCALE_AXES = {"x": (-3.0, 2.5), "y": (3.0, 14.0)}
+# Projects imaged in expanded tissue: project -> linear expansion factor. Their voxel sizes and
+# extents are divided by it, so the map shows tissue scale (metadata doesn't record it yet).
+EXPANSION = {"PLACE": 16.0}
 
 
 def _top(values: Iterable[Any], n: int, min_count: int = 1) -> list[str]:
@@ -411,6 +414,31 @@ def scale_unit(points: np.ndarray) -> np.ndarray:
     return out
 
 
+def to_tissue(row: dict[str, Any]) -> None:
+    """Convert an expanded sample's sizes to tissue space, in place (see ``EXPANSION``).
+
+    Voxel size and extent are divided by the expansion factor; their logs and the scale tier
+    are recomputed. Rows of other projects are left as they are.
+
+    Parameters
+    ----------
+    row : dict
+        Merged row.
+    """
+    factor = EXPANSION.get(row.get("project_name") or "")
+    if not factor:
+        return
+    row["expansion"] = factor
+    if row.get("voxel_um"):
+        row["voxel_um"] = row["voxel_um"] / factor
+    extent = loads(row.get("extent_um"), None)
+    if extent:
+        row["extent_um"] = [round(v / factor, 2) for v in extent]
+    row["log_voxel"] = math.log10(row["voxel_um"]) if row.get("voxel_um") else None
+    row["log_extent"] = math.log10(math.prod(row["extent_um"])) if extent else None
+    row["scale_tier"] = scale_tier(row.get("voxel_um"), row.get("extent_um") or None)
+
+
 def merge(
     assets: list[dict[str, Any]], links: list[dict[str, Any]], features: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -436,6 +464,7 @@ def merge(
         row = {**asset, **link, **(by_feature.get(asset["name"]) or {})}
         # Derived here, not stored with the features, so new rules apply on every embed.
         row["labelled_class"], row["cre_driver"] = genotype_class(asset.get("genotype"))
+        to_tissue(row)
         # Pointer links are rebuilt from location + path on the page; only inline ones are kept.
         row["views"] = [
             {"kind": v["kind"], "path": v["path"]}
@@ -518,7 +547,7 @@ PUBLIC = [
     "project_name", "genotype", "labelled_class", "cre_driver", "species", "sex", "age_days",
     "injection_materials", "injection_targets", "kind", "ng_url", "views", "thumb",
     "voxel_um", "extent_um", "n_channels", "n_cells", "n_spots", "genes", "scale_tier",
-    "thumb_space", "location", "spots_by_gene",
+    "thumb_space", "location", "spots_by_gene", "expansion",
 ]  # fmt: skip
 
 

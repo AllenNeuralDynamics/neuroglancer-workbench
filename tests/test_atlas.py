@@ -558,6 +558,7 @@ def test_links_helpers() -> None:
     assert links.layer_url([{"url": "zarr://s3://b/x.zarr"}]) == "s3://b/x.zarr"
     assert links.layer_url([]) is None and links.layer_url({"x": 1}) is None
     assert links.layer_url("s3://b/y") == "s3://b/y"
+    assert links.layer_url("zarr://s3://b/y.zarr/") == "s3://b/y.zarr"
     summary = links.summarize_state({
         "dimensions": {"x": [0.5, "um"], "c": [1, ""], "z": [1, "furlong"]},
         "layers": {"img": {"type": "image", "source": "zarr://s3://b/a.zarr"},
@@ -1097,6 +1098,17 @@ def test_layout_shaping() -> None:
     assert points[1, 0] == pytest.approx(0.2551 - width / 2)  # oldest left
     assert points[0, 0] == pytest.approx(0.255 + width / 2)
     assert points[2, 0] == 2.0 and np.isnan(points[3, 0])
+    place = {"project_name": "PLACE", "voxel_um": 0.16, "extent_um": [1600.0, 3200.0, 800.0]}
+    embed.to_tissue(place)
+    assert place["voxel_um"] == pytest.approx(0.01) and place["extent_um"] == [100.0, 200.0, 50.0]
+    assert place["scale_tier"] == "synapse" and place["expansion"] == 16.0
+    assert place["log_extent"] == pytest.approx(math.log10(1e6))
+    bare = {"project_name": "PLACE"}
+    embed.to_tissue(bare)
+    assert bare["log_voxel"] is None and bare["log_extent"] is None and bare["scale_tier"] is None
+    other = {"project_name": "Q", "voxel_um": 1.0}
+    embed.to_tissue(other)
+    assert other == {"project_name": "Q", "voxel_um": 1.0}
 
 
 def test_page(built: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:

@@ -232,7 +232,8 @@ function rows(p) {
   const fields = [["Project", p.project_name], ["Mouse", p.subject_id], ["Genotype", p.genotype],
     ["Labelled", p.labelled_class], ["Age (days)", p.age_days], ["Acquired", p.acquired], ["Processed", p.processed],
     ["Injections", p.injection_materials], ["Targets", p.injection_targets], ["Genes", p.genes],
-    ["Cells", p.n_cells], ["Spots", p.n_spots], ["Voxel (µm)", p.voxel_um], ["Extent (µm)", p.extent_um],
+    ["Cells", p.n_cells], ["Spots", p.n_spots], ["Expansion", p.expansion ? `${p.expansion}× (sizes in tissue)` : null],
+    ["Voxel (µm)", p.voxel_um], ["Extent (µm)", p.extent_um],
     ["Channels", p.n_channels], ["Scale", p.scale_tier], ["Best view", p.kind]];
   return "<table>" + fields.filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && !v.length))
     .map(([k, v]) => `<tr><td>${k}</td><td>${esc(fmt(v))}</td></tr>`).join("") + "</table>";
