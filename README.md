@@ -198,15 +198,32 @@ uv run ngw atlas serve --open                # http://127.0.0.1:8770/
 
 ## Workbench app
 
-`ngw app` serves one local page with a **Viewer** tab (the live Neuroglancer viewer) and an **Atlas** tab. Picking
-a dataset in the atlas and pressing *Open in viewer* loads its view in the live viewer; the header shows what is
-open, with a link to open it in a new tab. The chat panel (phase 4) will be added as a further tab.
+`ngw app` serves one local page: a **Viewer** tab (the live Neuroglancer viewer), an **Atlas** tab, and an
+**assistant** chat beside them. Picking a dataset in the atlas and pressing *Open in viewer* loads its view in the
+live viewer; the header shows what is open, with a link to open it in a new tab.
 
 ```bash
-uv sync --extra live                         # the live viewer
+uv sync --extra app                          # live viewer, MCP and the Anthropic client
 uv run ngw app --open                        # http://127.0.0.1:8771/
+uv run ngw app --env-file ../.env --key-env ANTHROPIC_API_KEY_NGWB_DEV   # key from a .env file
 uv run ngw mcp --app                         # MCP server plus the app, sharing one viewer with the agent
 ```
+
+**The assistant** is Claude (haiku by default) driving the same MCP tools coding agents use, in-process:
+- **Datasets:** `find_datasets` / `similar_datasets` / `open_dataset` over the link atlas; `find_assets` over DocDB
+  (any modality, with counts by modality).
+- **The view:** `set_view` (go to a point in µm, zoom, layout), `set_layer` (contrast/LUT, colour, opacity,
+  visibility, shader), `add_annotations` (points, boxes, lines, ellipsoids), `select_segments`, `add_layer`,
+  `remove_layer`, and `edit_state` for anything else in the state. Plus the pack recipes and reviews.
+- **Fast:** replies stream; the system prompt and tools are prompt-cached (90–98% of prompt tokens are cache
+  reads), and the conversation's tail is a moving cache breakpoint. The MCP client and API connection are warmed at
+  start, so a warm turn shows its first tool call in about 0.5 s. Each message carries a short `<app_context>`
+  (layers, position, open dataset, atlas selection), which saves a `get_view` call.
+- **Panel:** ⚙ holds the API key (memory only, or remembered in the browser), the model (haiku, sonnet, opus) and a
+  session budget. 📊 shows cost against the budget, model and tool calls, prompt and output tokens, cache hit rate,
+  latency, and a per-turn table. Each reply's footer shows its model, tools, time, tokens and cost.
+- **Keys:** Enter sends, Shift+Enter adds a line, ↑ recalls the last message, Esc stops, Ctrl+/ toggles the chat.
+  Dataset names and Neuroglancer links in replies open in the viewer.
 
 With `ngw mcp --app`, views the agent builds (`run_recipe`, `open_link`) appear in the app's Viewer tab, and
 datasets picked in the atlas are what `get_view` and `screenshot` see. The app's address is printed to stderr.

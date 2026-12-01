@@ -13,6 +13,7 @@ import pytest
 from neuroglancer_workbench import cli
 from neuroglancer_workbench.app import server as app_server
 from neuroglancer_workbench.app.atlas_page import DATA_FILE, build_page
+from neuroglancer_workbench.app.chat import ChatAgent
 from neuroglancer_workbench.app.server import AppServer
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.workbench import WorkbenchError
@@ -65,6 +66,16 @@ class FakeWorkbench:
         if not self.opened:
             raise WorkbenchError("there is no view yet")
         return {"layers": [{"name": "a"}]}
+
+    def view_label(self) -> str | None:
+        """Name the current view.
+
+        Returns
+        -------
+        str or None
+            Always None here.
+        """
+        return None
 
     def open_link(self, url: str) -> dict[str, Any]:
         """Open a link.
@@ -245,20 +256,25 @@ def test_cli(
             served.append("close")
 
     monkeypatch.setattr(app_server, "AppServer", App)
+    monkeypatch.setattr(ChatAgent, "warm", lambda self: served.append("warm"))
     monkeypatch.setenv("NGW_CACHE_DIR", str(tmp_path))
-    assert main(["app", "--port", "0", "--open"]) == 0
-    assert served[0] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
-    assert served[1] == ("forever", True) and "workbench app:" in capsys.readouterr().out
+    assert main(["app", "--port", "0", "--open", "--key-env", "NGW_NO_KEY"]) == 0
+    assert served[0] == "warm"
+    assert served[1][:3] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
+    assert isinstance(served[1][3], ChatAgent) and served[1][3].settings.key_source == "not set"
+    assert served[2] == ("forever", True) and "workbench app:" in capsys.readouterr().out
 
     import neuroglancer_workbench.server as mcp_server
 
     monkeypatch.setattr(mcp_server, "serve", lambda workbench, transport: served.append(transport))
     served.clear()
     assert main(["mcp", "--app", "--atlas", str(tmp_path / "a")]) == 0
-    assert served == [(tmp_path / "a" / "site", 8771), "start", "stdio", "close"]
+    assert served[0] == "warm" and served[1][:2] == (tmp_path / "a" / "site", 8771)
+    assert served[2:] == ["start", "stdio", "close"]
     assert "workbench app:" in capsys.readouterr().err
     served.clear()
     assert main(["mcp"]) == 0 and served == ["stdio"]
     monkeypatch.setenv("NGW_LINK_STORE", "not-a-store")
     assert main(["app"]) == 1
-    assert cli._atlas_site("x") == Path("x") / "site"
+    assert main(["mcp"]) == 1
+    assert cli._atlas_dir("x") == Path("x")

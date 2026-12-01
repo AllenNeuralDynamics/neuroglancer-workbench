@@ -10,7 +10,9 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from .atlas.query import AtlasError
 from .review import ReviewError
+from .viewtools import ViewError
 from .workbench import Workbench, WorkbenchError
 
 INSTRUCTIONS = """\
@@ -24,6 +26,12 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
    screenshot to see it; share_link for a link they can send to others.
 5. For quality reviews: start_review, then the user draws regions (or mark_region for
    "mark this view"); label_regions, review_summary, export_review, cells_in_regions.
+
+Beyond the packs: find_datasets / similar_datasets / open_dataset browse every AIND dataset
+with a Neuroglancer view (SmartSPIM brains, HCR rounds); find_assets searches DocDB for any
+asset. To adjust the open view use set_view (go to [x, y, z] µm, zoom, layout), set_layer
+(contrast/LUT, colour, opacity, visibility), add_annotations, select_segments, add_layer,
+remove_layer, and edit_state for anything else. Coordinates are µm.
 
 Report the warnings tools return, and the notes (e.g. what layer colours mean). Don't paste
 Neuroglancer state JSON to the user; use links. Prefer recipes over building views by hand.
@@ -122,7 +130,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
     sdk = _require_mcp()
     server = sdk.MCPServer("neuroglancer-workbench", instructions=instructions(workbench))
 
-    def run(method: Callable[..., Any], *args: Any) -> Any:  # noqa: ANN401
+    def run(method: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
         """Call a workbench method, reporting expected failures as tool errors.
 
         Parameters
@@ -131,6 +139,8 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
             Workbench method.
         *args : Any
             Its arguments.
+        **kwargs : Any
+            Its keyword arguments.
 
         Returns
         -------
@@ -143,9 +153,13 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
             With the workbench's explanation, for the agent to act on.
         """
         try:
-            return method(*args)
-        except (WorkbenchError, ReviewError) as err:
+            return method(*args, **kwargs)
+        except (WorkbenchError, ReviewError, ViewError, AtlasError) as err:
             raise sdk.exceptions.ToolError(str(err)) from None
+        except Exception as err:
+            # Unexpected, but the agent can often recover (e.g. different arguments) if it
+            # sees what went wrong rather than a bare "error executing tool".
+            raise sdk.exceptions.ToolError(f"internal error: {type(err).__name__}: {err}") from err
 
     @server.tool()
     def list_projects() -> list[dict[str, Any]]:
@@ -279,6 +293,152 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         counts per region and the path of a CSV listing every (region, cell) pair.
         """
         return run(workbench.cells_in_regions, where, entity)
+
+    # --- direct view edits ------------------------------------------------------------
+
+    @server.tool()
+    def set_view(
+        center_um: list[float] | None = None,
+        field_of_view_um: float | None = None,
+        layout: str | None = None,
+    ) -> dict[str, Any]:
+        """Go to a point and/or zoom: centre [x, y, z] µm, field of view (µm across a panel).
+
+        layout: xy, xz, yz, 3d, 4panel, xy-3d, xz-3d, yz-3d.
+        """
+        return run(workbench.set_view, center_um, field_of_view_um, layout)
+
+    @server.tool()
+    def set_layer(
+        layer: str,
+        visible: bool | None = None,
+        opacity: float | None = None,
+        contrast: list[float] | None = None,
+        color: str | None = None,
+        shader: str | None = None,
+        blend: str | None = None,
+    ) -> dict[str, Any]:
+        """Change how one layer is drawn. `layer` may be part of a name (e.g. "488").
+
+        contrast = image display range / LUT [low, high]; color "#rrggbb" (image channel or
+        annotation layer); opacity 0-1; shader = replacement GLSL; blend additive|default.
+        """
+        return run(workbench.set_layer, layer, visible, opacity, contrast, color, shader, blend)
+
+    @server.tool()
+    def describe_layer(layer: str) -> dict[str, Any]:
+        """Return one layer's full JSON (shader, shaderControls, source) before editing it."""
+        return run(workbench.describe_layer, layer)
+
+    @server.tool()
+    def add_annotations(
+        points: list[list[float]] | None = None,
+        boxes: list[list[list[float]]] | None = None,
+        lines: list[list[list[float]]] | None = None,
+        ellipsoids: list[dict[str, Any]] | None = None,
+        layer: str = "annotations",
+        color: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """Add annotations in µm to a local annotation layer (created if missing).
+
+        points [[x,y,z],...]; boxes and lines [[[x0,y0,z0],[x1,y1,z1]],...];
+        ellipsoids [{"center": [x,y,z], "radii": [rx,ry,rz]}].
+        """
+        return run(
+            workbench.add_annotations, points, boxes, lines, ellipsoids, layer, color, description
+        )
+
+    @server.tool()
+    def select_segments(layer: str, ids: list[int], mode: str = "replace") -> dict[str, Any]:
+        """Select segments (cells) in a segmentation layer. mode: replace, add or remove."""
+        return run(workbench.select_segments, layer, ids, mode)
+
+    @server.tool()
+    def add_layer(
+        url: str,
+        name: str | None = None,
+        kind: str = "image",
+        color: str | None = None,
+        contrast: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """Add a data layer from an s3:// or https:// OME-Zarr, precomputed or NIfTI source.
+
+        kind: image or segmentation.
+        """
+        return run(workbench.add_layer, url, name, kind, color, contrast)
+
+    @server.tool()
+    def remove_layer(layer: str) -> dict[str, Any]:
+        """Remove a layer from the view."""
+        return run(workbench.remove_layer, layer)
+
+    @server.tool()
+    def edit_state(ops: list[dict[str, Any]]) -> dict[str, Any]:
+        """Raw Neuroglancer state edits, for anything the other tools don't cover.
+
+        ops: [{"op": "set"|"delete"|"append", "path": "showAxisLines", "value": false}].
+        Paths use "/"; under layers a step may be a layer name: "layers/CH_488/opacity".
+        All ops apply or none do. Call describe_layer or get_view first to see the state.
+        """
+        return run(workbench.edit_state, ops)
+
+    # --- datasets ---------------------------------------------------------------------
+
+    @server.tool()
+    def find_datasets(
+        query: str = "",
+        family: str | None = None,
+        labelled: str | None = None,
+        latest_only: bool = True,
+        limit: int = 10,
+        sort_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Search AIND datasets that have Neuroglancer views (the link atlas).
+
+        query: words that must all match name, mouse id, project, genotype, genes,
+        injections. family: hcr | smartspim. labelled (cells labelled by the genotype):
+        inhibitory, excitatory, neuromodulatory, pan-neuronal, reporter-only, wild-type.
+        sort_by: cells | spots (most first), acquired (newest first), name. Results list the
+        view kinds; "fused"/"atlas" are full views, "tiles" are stitching QC only.
+        """
+        return run(workbench.find_datasets, query, family, labelled, latest_only, limit, sort_by)
+
+    @server.tool()
+    def similar_datasets(name: str, k: int = 5, layout: str = "all") -> dict[str, Any]:
+        """Datasets nearest to one on the atlas map (layout: all, content, metadata, appearance)."""
+        return run(workbench.similar_datasets, name, k, layout)
+
+    @server.tool()
+    def open_dataset(name: str, view: str | None = None) -> dict[str, Any]:
+        """Open a dataset from find_datasets in the live viewer (best view, or view=kind)."""
+        out = run(workbench.open_dataset, name, view)
+        out.pop("url", None)  # long; the user already sees the view
+        return out
+
+    @server.tool()
+    def find_assets(
+        subject_id: str | None = None,
+        project_name: str | None = None,
+        name_contains: str | None = None,
+        modality: str | None = None,
+        data_level: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Look up any AIND data asset in DocDB (all modalities; raw or derived), newest first.
+
+        Returns counts by_modality and by_level over all matches plus the first `limit`
+        assets. modality abbreviations: SPIM, pophys, ecephys, behavior, fib, EM, MRI, ...
+        """
+        return run(
+            workbench.find_assets,
+            subject_id=subject_id,
+            project_name=project_name,
+            name_contains=name_contains,
+            modality=modality,
+            data_level=data_level,
+            limit=limit,
+        )
 
     return server
 

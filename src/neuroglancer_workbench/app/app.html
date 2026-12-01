@@ -5,30 +5,108 @@
 <title>Neuroglancer workbench</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #d8dde3; --dim: #8a94a0; --accent: #5aa9e6; }
+  :root { --bg: #101317; --panel: #161a20; --panel2: #1c2129; --line: #2a3038; --text: #d8dde3; --dim: #8a94a0;
+    --accent: #5aa9e6; --ok: #59a14f; --bad: #e15759; --chat-w: 400px; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   body { display: grid; grid-template-rows: 40px 1fr; }
+  button { font: inherit; color: inherit; }
   header { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel);
     border-bottom: 1px solid var(--line); min-width: 0; }
   header h1 { font-size: 14px; margin: 0 14px 0 0; white-space: nowrap; }
   .tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 10px 12px;
-    font: inherit; font-weight: 600; cursor: pointer; }
+    font-weight: 600; cursor: pointer; }
   .tab.on { color: var(--text); border-bottom-color: var(--accent); }
-  .tab:disabled { opacity: .4; cursor: default; }
   #now { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #now b { color: var(--text); font-weight: 600; }
   #now a { color: var(--accent); margin-left: 8px; }
-  main { position: relative; min-height: 0; }
+  .hbtn { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; cursor: pointer; margin-left: 10px; }
+  .hbtn.on { border-color: var(--accent); color: var(--accent); }
+  #body { display: grid; grid-template-columns: 1fr 5px var(--chat-w); min-height: 0; }
+  #body.nochat { grid-template-columns: 1fr 0 0; }
+  #body.nochat #chat, #body.nochat #grip { display: none; }
+  main { position: relative; min-height: 0; min-width: 0; }
   .pane { position: absolute; inset: 0; display: none; }
   .pane.on { display: block; }
   iframe { border: 0; width: 100%; height: 100%; background: #000; }
   .empty { padding: 40px; color: var(--dim); max-width: 640px; }
-  .empty code { color: var(--text); }
-  #toast { position: fixed; right: 14px; bottom: 14px; background: #3a1d22; border: 1px solid #7a3340; color: #f3d6db;
+  .empty code, .md code { color: var(--text); background: #0b0d10; padding: 1px 4px; border-radius: 3px; }
+  #grip { cursor: col-resize; background: var(--line); }
+  #grip:hover, #grip.drag { background: var(--accent); }
+  .dragging iframe { pointer-events: none; }
+
+  /* chat */
+  #chat { display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; background: var(--panel); }
+  #chatbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  #chatbar .title { font-weight: 600; margin-right: auto; }
+  .icon { background: none; border: 1px solid transparent; border-radius: 5px; padding: 3px 7px; cursor: pointer; color: var(--dim); }
+  .icon:hover { color: var(--text); border-color: var(--line); }
+  .icon.on { color: var(--accent); border-color: var(--accent); }
+  select, input[type=text], input[type=password], input[type=number] { background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
+  #drawers > section { display: none; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+  #drawers > section.on { display: block; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .row label { color: var(--dim); min-width: 72px; }
+  .row input[type=password], .row input[type=text] { flex: 1; min-width: 0; }
+  .small { color: var(--dim); font-size: 11px; }
+  .btn { background: var(--accent); border: 0; color: #fff; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-weight: 600; }
+  .btn.ghost { background: none; border: 1px solid var(--line); color: var(--text); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0 10px; }
+  .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; }
+  .stat b { display: block; font-size: 14px; }
+  .stat span { color: var(--dim); font-size: 11px; }
+  .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; margin: 4px 0 2px; }
+  .bar div { height: 100%; background: var(--accent); }
+  table.turns { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+  table.turns th { color: var(--dim); font-weight: 400; text-align: right; padding: 2px 4px; }
+  table.turns td { text-align: right; padding: 2px 4px; border-top: 1px solid var(--line); }
+  table.turns th:first-child, table.turns td:first-child { text-align: left; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #turnsWrap { max-height: 220px; overflow: auto; }
+  #log { overflow-y: auto; padding: 10px 12px; min-height: 0; }
+  .msg { margin: 0 0 14px; }
+  .user { background: #23303f; border-radius: 8px; padding: 7px 10px; margin-left: 30px; white-space: pre-wrap; word-break: break-word; }
+  .md { word-break: break-word; }
+  .md p { margin: 0 0 8px; } .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
+  .md pre { background: #0b0d10; padding: 8px; border-radius: 5px; overflow: auto; }
+  .md pre code { background: none; padding: 0; }
+  .md table { border-collapse: collapse; margin: 0 0 8px; font-size: 12px; }
+  .md th, .md td { border: 1px solid var(--line); padding: 2px 6px; }
+  .md a, .dataset { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .md a:hover, .dataset:hover { text-decoration: underline; }
+  .md h3, .md h4 { margin: 8px 0 4px; font-size: 13px; }
+  .caret::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .tool { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 6px; background: var(--panel2); font-size: 12px; }
+  .tool > div { display: flex; gap: 6px; align-items: center; padding: 4px 8px; cursor: pointer; }
+  .tool .st { width: 14px; text-align: center; }
+  .tool .nm { font-family: ui-monospace, Consolas, monospace; }
+  .tool .args { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .tool .sec { color: var(--dim); }
+  .tool pre { display: none; margin: 0; padding: 6px 8px; border-top: 1px solid var(--line); white-space: pre-wrap;
+    word-break: break-word; max-height: 220px; overflow: auto; font-size: 11px; color: var(--dim); }
+  .tool.open pre { display: block; }
+  .tool.bad { border-color: #6b2c33; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--dim); border-top-color: transparent;
+    border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .foot { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .err { color: #f3a5af; background: #3a1d22; border: 1px solid #7a3340; border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+  .hello { color: var(--dim); }
+  .hello h3 { color: var(--text); margin: 6px 0; font-size: 14px; }
+  .sugg { display: block; width: 100%; text-align: left; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 9px; margin: 5px 0; cursor: pointer; color: var(--text); }
+  .sugg:hover { border-color: var(--accent); }
+  #composer { border-top: 1px solid var(--line); padding: 8px; display: flex; gap: 6px; align-items: flex-end; }
+  #input { flex: 1; resize: none; max-height: 160px; min-height: 36px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }
+  #input:focus { outline: none; border-color: var(--accent); }
+  #send { height: 36px; min-width: 60px; }
+  #send.stop { background: var(--bad); }
+  #toast { position: fixed; left: 14px; bottom: 14px; background: #3a1d22; border: 1px solid #7a3340; color: #f3d6db;
     padding: 10px 12px; border-radius: 6px; max-width: 420px; display: none; z-index: 5; }
-  #busy { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
+  #busy { position: fixed; left: 30%; top: 52px; background: var(--panel); border: 1px solid var(--line);
     padding: 6px 12px; border-radius: 6px; display: none; z-index: 5; }
 </style>
 </head>
@@ -38,20 +116,72 @@
   <button class="tab" data-tab="viewer">Viewer</button>
   <button class="tab" data-tab="atlas">Atlas</button>
   <div id="now"></div>
+  <button class="hbtn on" id="chatToggle" title="Show or hide the chat (Ctrl+/)">Chat</button>
 </header>
-<main>
-  <section class="pane" id="pane-viewer"><div class="empty" id="viewerEmpty">Starting the live viewer…</div></section>
-  <section class="pane" id="pane-atlas"></section>
-</main>
+<div id="body">
+  <main>
+    <section class="pane" id="pane-viewer"><div class="empty" id="viewerEmpty">Starting the live viewer…</div></section>
+    <section class="pane" id="pane-atlas"></section>
+  </main>
+  <div id="grip" title="Drag to resize"></div>
+  <aside id="chat">
+    <div id="chatbar">
+      <span class="title">Assistant</span>
+      <select id="model" title="Model"></select>
+      <button class="icon" id="statsBtn" title="Usage and stats">📊</button>
+      <button class="icon" id="setBtn" title="Settings">⚙</button>
+      <button class="icon" id="newBtn" title="New conversation">＋</button>
+    </div>
+    <div id="drawers">
+      <section id="settings">
+        <div class="row"><label>API key</label><input type="password" id="key" placeholder="sk-ant-…" autocomplete="off">
+          <button class="btn" id="keySave">Save</button></div>
+        <div class="small" id="keyInfo"></div>
+        <div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="keyRemember"> remember in this browser</label>
+          <button class="btn ghost" id="keyClear" style="margin-left:auto">Forget key</button></div>
+        <div class="row"><label>Model</label><select id="model2"></select></div>
+        <div class="row"><label>Budget</label>$<input type="number" id="budget" min="0" step="0.5" style="width:80px">
+          <span class="small">per app session</span></div>
+        <div class="row"><label>Tools</label><label style="min-width:0"><input type="checkbox" id="showArgs" checked> show tool arguments</label></div>
+      </section>
+      <section id="stats"></section>
+    </div>
+    <div id="log"></div>
+    <div id="composer">
+      <textarea id="input" rows="1" placeholder="Ask about datasets or change the view…"></textarea>
+      <button class="btn" id="send">Send</button>
+    </div>
+  </aside>
+</div>
 <div id="busy">Opening…</div>
 <div id="toast"></div>
 <script>
 const $ = id => document.getElementById(id);
-let status = null, viewerFrame = null, atlasFrame = null;
+let status = null, viewerFrame = null, atlasFrame = null, selected = null;
+let chat = {transcript: [], turns: [], totals: {}, settings: {}, busy: false};
+let running = null;  // {entry, el, controller}
+const SUGGESTIONS = [
+  "Find HCR mice whose genotype labels inhibitory neurons",
+  "Open the newest SmartSPIM brain with a Sst driver",
+  "Set the 488 channel contrast to 0–600 and hide the 405 channel",
+  "Zoom to a 300 µm field of view and drop a point annotation at the centre",
+  "What AIND assets exist for mouse 800792?",
+];
+const OPENS = new Set(["open_dataset", "open_link", "run_recipe", "start_review"]);
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
 function toast(text) { const t = $("toast"); t.innerHTML = text; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 8000); }
+function money(v) { return v == null ? "–" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(3); }
+function num(v) { return v == null ? "–" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : String(v); }
+function secs(v) { return v == null ? "–" : v.toFixed(1) + " s"; }
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || r.statusText);
+  return out;
+}
 
+/* ---------- tabs, viewer, atlas ---------- */
 function show(tab) {
   if (tab === "atlas" && status && !status.atlas) tab = "viewer";
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === tab);
@@ -60,7 +190,6 @@ function show(tab) {
   if (tab === "atlas") ensureAtlas();
 }
 for (const b of document.querySelectorAll(".tab")) b.onclick = () => show(b.dataset.tab);
-
 function ensureViewer() {
   if (viewerFrame || !status) return;
   if (!status.viewer_url) {
@@ -82,52 +211,322 @@ function ensureAtlas() {
   atlasFrame.src = "atlas/index.html"; atlasFrame.title = "Atlas";
   $("pane-atlas").replaceChildren(atlasFrame);
 }
-
 function renderNow() {
   if (!status) return;
   const cur = status.current, view = status.view;
   const layers = view ? `${view.layers.length} layer${view.layers.length === 1 ? "" : "s"}` : "no view yet";
   const name = cur && cur.name ? `<b>${esc(cur.name)}</b> · ` : "";
-  const link = cur && cur.url ? `<a href="${esc(cur.url)}" target="_blank" rel="noopener">open in new tab ↗</a>` : "";
+  const link = cur && cur.url ? `<a href="${esc(cur.url)}" target="_blank" rel="noopener">new tab ↗</a>` : "";
   $("now").innerHTML = name + layers + link;
 }
-
 async function refresh() {
-  try {
-    const r = await fetch("api/status");
-    status = await r.json();
-  } catch (e) { return; }
+  try { status = await (await fetch("api/status")).json(); } catch (e) { return; }
   ensureViewer(); renderNow();
   if (document.querySelector("#pane-atlas.on")) ensureAtlas();
 }
-
 async function openLink(url, name) {
   $("busy").style.display = "block";
   try {
-    const r = await fetch("api/open", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({url, name})});
-    const out = await r.json();
-    if (!r.ok) throw new Error(out.error || r.statusText);
-    if (out.viewer_warning || !status.viewer_url) {
-      toast(`${esc(out.viewer_warning || "No live viewer")}. <a style="color:#fff" href="${esc(url)}" target="_blank" rel="noopener">Open in a new tab ↗</a>`);
-      window.open(url, "_blank", "noopener");
-    } else {
-      show("viewer");
-    }
-    await refresh();
-    if (atlasFrame) atlasFrame.contentWindow.postMessage({type: "ngw-current", name}, location.origin);
-  } catch (e) {
-    toast(`Couldn't open ${esc(name || "the link")}: ${esc(e.message)}`);
-  } finally { $("busy").style.display = "none"; }
+    const out = await post("api/open", {url, name});
+    afterOpen(out, url, name);
+  } catch (e) { toast(`Couldn't open ${esc(name || "the link")}: ${esc(e.message)}`); }
+  finally { $("busy").style.display = "none"; }
 }
-
+async function openDataset(name) {
+  $("busy").style.display = "block";
+  try { afterOpen(await post("api/dataset", {name}), null, name); }
+  catch (e) { toast(`Couldn't open ${esc(name)}: ${esc(e.message)}`); }
+  finally { $("busy").style.display = "none"; }
+}
+async function afterOpen(out, url, name) {
+  if (out.viewer_warning || !status.viewer_url) {
+    toast(esc(out.viewer_warning || "No live viewer"));
+    if (url) window.open(url, "_blank", "noopener");
+  } else show("viewer");
+  await refresh();
+  if (atlasFrame) atlasFrame.contentWindow.postMessage({type: "ngw-current", name}, location.origin);
+}
 window.addEventListener("message", ev => {
   if (ev.origin !== location.origin || !ev.data || typeof ev.data !== "object") return;
   if (ev.data.type === "ngw-open" && typeof ev.data.url === "string") openLink(ev.data.url, ev.data.name);
+  if (ev.data.type === "ngw-selected") selected = ev.data.name;
 });
 
-refresh().then(() => show((location.hash || "#atlas").slice(1)));
-setInterval(refresh, 4000);
+/* ---------- layout: chat toggle and resize ---------- */
+function setChat(on) {
+  $("body").classList.toggle("nochat", !on); $("chatToggle").classList.toggle("on", on);
+  localStorage.setItem("ngw-chat", on ? "1" : "0");
+  if (on) $("input").focus();
+}
+$("chatToggle").onclick = () => setChat($("body").classList.contains("nochat"));
+document.addEventListener("keydown", ev => { if (ev.key === "/" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); setChat($("body").classList.contains("nochat")); } });
+$("grip").onmousedown = ev => {
+  ev.preventDefault(); $("grip").classList.add("drag"); document.body.classList.add("dragging");
+  const move = e => { const w = Math.min(Math.max(window.innerWidth - e.clientX, 300), window.innerWidth * 0.7);
+    document.documentElement.style.setProperty("--chat-w", w + "px"); };
+  const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+    $("grip").classList.remove("drag"); document.body.classList.remove("dragging");
+    localStorage.setItem("ngw-chat-w", getComputedStyle(document.documentElement).getPropertyValue("--chat-w")); };
+  window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+};
+
+/* ---------- markdown (small, safe: everything is escaped first) ---------- */
+function inline(text) {
+  let s = esc(text);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => `<a href="${u}" data-url="${u}">${t}</a>`);
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, pre, u) =>
+    `${pre}<a href="${u}" data-url="${u}">${u.includes("#!") ? "Neuroglancer link" : u.length > 60 ? u.slice(0, 57) + "…" : u}</a>`);
+  s = s.replace(/(^|[^\w/>"-])((?:HCR|SmartSPIM|exaSPIM)_[\w-]+_\d{4}-\d{2}-\d{2}_[\w-]+)/g,
+    (m, pre, name) => `${pre}<span class="dataset" data-dataset="${name}" title="Open in the viewer">${name}</span>`);
+  return s;
+}
+function markdown(src) {
+  const out = []; const lines = src.replace(/\r/g, "").split("\n"); let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      const code = []; i++;
+      while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+      let html = "<table><tr>" + cells(line).map(c => `<th>${c}</th>`).join("") + "</tr>"; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) html += "<tr>" + cells(lines[i++]).map(c => `<td>${c}</td>`).join("") + "</tr>";
+      out.push(html + "</table>"); continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    if (h) { out.push(`<h4>${inline(h[2])}</h4>`); i++; continue; }
+    if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
+      const ordered = /^\s*\d+\./.test(line); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(inline(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, "")));
+      out.push(`<${ordered ? "ol" : "ul"}>${items.map(x => `<li>${x}</li>`).join("")}</${ordered ? "ol" : "ul"}>`); continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(```|#{1,4}\s|\s*([-*]|\d+\.)\s+)/.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) para.push(inline(lines[i++]));
+    out.push(`<p>${para.join("<br>")}</p>`);
+  }
+  return out.join("");
+}
+$("log").addEventListener("click", ev => {
+  const a = ev.target.closest("a[data-url]");
+  if (a && !(ev.ctrlKey || ev.metaKey)) {
+    ev.preventDefault();
+    if (a.dataset.url.includes("#!")) openLink(a.dataset.url); else window.open(a.dataset.url, "_blank", "noopener");
+    return;
+  }
+  const d = ev.target.closest(".dataset");
+  if (d) { openDataset(d.dataset.dataset); return; }
+  const t = ev.target.closest(".tool > div");
+  if (t) t.parentElement.classList.toggle("open");
+  const s = ev.target.closest(".sugg");
+  if (s) { $("input").value = s.textContent; send(); }
+});
+
+/* ---------- chat rendering ---------- */
+function argText(input) {
+  const parts = Object.entries(input || {}).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`);
+  const s = parts.join(", "); return s.length > 90 ? s.slice(0, 87) + "…" : s;
+}
+function toolHtml(t) {
+  const state = t.ok === undefined ? `<span class="spin"></span>` : t.ok ? `<span style="color:var(--ok)">✓</span>` : `<span style="color:var(--bad)">✗</span>`;
+  const detail = `input: ${JSON.stringify(t.input || {}, null, 1)}` + (t.preview != null ? `\n\nresult${t.image ? " (with image)" : ""}: ${t.preview}` : "");
+  const args = $("showArgs").checked ? `<span class="args">${esc(argText(t.input))}</span>` : `<span class="args"></span>`;
+  return `<div class="tool${t.ok === false ? " bad" : ""}" data-id="${esc(t.id || "")}"><div><span class="st">${state}</span>` +
+    `<span class="nm">${esc(t.name)}</span>${args}<span class="sec">${t.seconds != null ? t.seconds.toFixed(2) + " s" : ""}</span></div>` +
+    `<pre>${esc(detail)}</pre></div>`;
+}
+function footHtml(e) {
+  const s = e.stats; if (!s) return "";
+  const model = (e.model || "").replace(/^claude-/, "");
+  const cached = s.cache_read + s.cache_write + s.input ? Math.round(100 * s.cache_read / (s.cache_read + s.cache_write + s.input)) : 0;
+  return `${esc(model)} · ${s.tool_calls} tool${s.tool_calls === 1 ? "" : "s"} · ${secs(s.seconds)}` +
+    (s.first_token_seconds != null ? ` · first text ${secs(s.first_token_seconds)}` : "") +
+    ` · ${num(s.input + s.cache_read + s.cache_write)} in (${cached}% cached) / ${num(s.output)} out · ${money(s.cost_usd)}`;
+}
+function assistantHtml(e, live) {
+  const tools = (e.tools || []).map(toolHtml).join("");
+  const text = e.text ? `<div class="md${live ? " caret" : ""}">${markdown(e.text)}</div>` : live && !(e.tools || []).length ? `<div class="md caret"></div>` : "";
+  const pending = e.pending ? `<div class="tool"><div><span class="st"><span class="spin"></span></span><span class="nm">${esc(e.pending)}</span><span class="args"></span></div></div>` : "";
+  const err = e.error ? `<div class="err">${esc(e.error)}</div>` : "";
+  const stopped = e.stopped ? `<div class="foot">stopped</div>` : "";
+  return tools + pending + text + err + stopped + (e.stats ? `<div class="foot">${footHtml(e)}</div>` : "");
+}
+function renderLog() {
+  const log = $("log");
+  if (!chat.transcript.length) {
+    const key = chat.settings.key_set ? "" : `<p class="err" style="color:var(--text)">Add an Anthropic API key in settings (⚙) to start.</p>`;
+    log.innerHTML = `<div class="hello"><h3>Ask about datasets or change the view</h3>` +
+      `<p>The assistant can search AIND datasets and assets, open them here, and adjust the viewer: contrast, colours, ` +
+      `position and zoom, annotations, segments, layers.</p>${key}` + SUGGESTIONS.map(s => `<button class="sugg">${esc(s)}</button>`).join("") + `</div>`;
+    return;
+  }
+  log.innerHTML = chat.transcript.map((e, i) => e.role === "user"
+    ? `<div class="msg"><div class="user">${esc(e.text)}</div></div>`
+    : `<div class="msg" data-i="${i}">${assistantHtml(e, running && running.entry === e)}</div>`).join("");
+  log.scrollTop = log.scrollHeight;
+}
+let frame = 0;
+function paintRunning() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    if (!running) return;
+    const log = $("log"), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    running.el.innerHTML = assistantHtml(running.entry, true);
+    if (stick) log.scrollTop = log.scrollHeight;
+  });
+}
+
+/* ---------- stats and settings ---------- */
+function renderStats() {
+  const t = chat.totals || {}, s = chat.settings || {};
+  const spent = t.cost_usd || 0, budget = s.budget_usd || 0;
+  const turns = chat.turns || [];
+  const ft = turns.filter(x => x.first_token_seconds != null);
+  const avgFirst = ft.length ? ft.reduce((a, x) => a + x.first_token_seconds, 0) / ft.length : null;
+  const avgTurn = turns.length ? turns.reduce((a, x) => a + x.seconds, 0) / turns.length : null;
+  const prompt = (t.input || 0) + (t.cache_read || 0) + (t.cache_write || 0);
+  const cards = [
+    [money(spent), `of ${money(budget)} budget`], [num(t.model_calls || 0), "model calls"],
+    [`${t.tool_calls || 0}${t.tool_errors ? ` (${t.tool_errors}✗)` : ""}`, "tool calls"],
+    [num(prompt), "prompt tokens"], [num(t.output || 0), "output tokens"],
+    [prompt ? Math.round(100 * (t.cache_read || 0) / prompt) + "%" : "–", "prompt cached"],
+    [secs(avgFirst), "avg first text"], [secs(avgTurn), "avg turn"],
+    [secs(t.tool_seconds || 0), "tool time"]];
+  const rows = turns.slice().reverse().map((x, i) => {
+    const p = x.input + x.cache_read + x.cache_write;
+    return `<tr><td title="${esc(x.text)}">${esc(x.text)}</td><td>${esc((x.model || "").replace(/^claude-|-\d.*$/g, ""))}</td><td>${x.tool_calls}</td>` +
+      `<td>${num(p)}</td><td>${p ? Math.round(100 * x.cache_read / p) : 0}%</td><td>${num(x.output)}</td><td>${secs(x.seconds)}</td><td>${money(x.cost_usd)}</td></tr>`;
+  }).join("");
+  $("stats").innerHTML = `<div class="small">Session usage (this app run)</div>` +
+    `<div class="bar"><div style="width:${budget ? Math.min(100, 100 * spent / budget) : 0}%"></div></div>` +
+    `<div class="grid">${cards.map(([b, l]) => `<div class="stat"><b>${b}</b><span>${l}</span></div>`).join("")}</div>` +
+    (rows ? `<div id="turnsWrap"><table class="turns"><tr><th>turn</th><th>model</th><th>tools</th><th>prompt</th><th>cached</th><th>out</th><th>time</th><th>cost</th></tr>${rows}</table></div>` : `<div class="small">No turns yet.</div>`);
+}
+function renderSettings() {
+  const s = chat.settings || {};
+  for (const id of ["model", "model2"]) {
+    const sel = $(id);
+    if (!sel.options.length) for (const m of s.models || []) sel.add(new Option(id === "model" ? m.alias : `${m.alias} — $${m.input}/$${m.output} per M tokens`, m.alias));
+    sel.value = s.model;
+  }
+  $("budget").value = s.budget_usd;
+  $("keyInfo").textContent = s.key_set ? `A key is set (${s.key_source}).` : "No key set. It is kept in the app's memory only, unless you tick remember.";
+  $("keyRemember").checked = Boolean(localStorage.getItem("ngw-key"));
+}
+async function saveSettings(body) {
+  try { chat.settings = await post("api/chat/settings", body); renderSettings(); renderStats(); if (!chat.transcript.length) renderLog(); }
+  catch (e) { toast(esc(e.message)); }
+}
+$("model").onchange = e => saveSettings({model: e.target.value});
+$("model2").onchange = e => saveSettings({model: e.target.value});
+$("budget").onchange = e => saveSettings({budget_usd: parseFloat(e.target.value) || 0});
+$("keySave").onclick = async () => {
+  const key = $("key").value.trim(); if (!key) return;
+  if ($("keyRemember").checked) localStorage.setItem("ngw-key", key);
+  await saveSettings({api_key: key}); $("key").value = "";
+};
+$("keyRemember").onchange = e => { if (!e.target.checked) localStorage.removeItem("ngw-key"); };
+$("keyClear").onclick = () => { localStorage.removeItem("ngw-key"); saveSettings({clear_key: true}); };
+$("showArgs").onchange = renderLog;
+function drawer(id, btn) {
+  const on = !$(id).classList.contains("on");
+  for (const s of document.querySelectorAll("#drawers > section")) s.classList.remove("on");
+  for (const b of [$("statsBtn"), $("setBtn")]) b.classList.remove("on");
+  if (on) { $(id).classList.add("on"); btn.classList.add("on"); }
+}
+$("statsBtn").onclick = () => { renderStats(); drawer("stats", $("statsBtn")); };
+$("setBtn").onclick = () => drawer("settings", $("setBtn"));
+$("newBtn").onclick = async () => {
+  if (running) return;
+  try { chat = await post("api/chat/reset"); renderLog(); renderStats(); } catch (e) { toast(esc(e.message)); }
+};
+
+/* ---------- sending ---------- */
+const input = $("input");
+function grow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 160) + "px"; }
+input.oninput = grow;
+input.onkeydown = ev => {
+  if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); }
+  if (ev.key === "ArrowUp" && !input.value) {
+    const last = [...chat.transcript].reverse().find(e => e.role === "user");
+    if (last) { input.value = last.text; grow(); ev.preventDefault(); }
+  }
+  if (ev.key === "Escape" && running) stop();
+};
+$("send").onclick = () => running ? stop() : send();
+function setBusy(on) { $("send").textContent = on ? "Stop" : "Send"; $("send").classList.toggle("stop", on); }
+async function stop() { try { await post("api/chat/stop"); } catch (e) { /* the stream ends anyway */ } }
+
+function handle(ev) {
+  const e = running.entry;
+  if (ev.type === "text") { e.text += ev.text; e.pending = null; }
+  else if (ev.type === "tool_pending") e.pending = ev.name;
+  else if (ev.type === "tool_call") { e.pending = null; e.tools.push({id: ev.id, name: ev.name, input: ev.input}); }
+  else if (ev.type === "tool_result") {
+    const t = e.tools.find(x => x.id === ev.id); Object.assign(t, ev);
+    if (ev.ok && ev.name === "open_dataset" && atlasFrame && t.input && t.input.name)
+      atlasFrame.contentWindow.postMessage({type: "ngw-current", name: t.input.name}, location.origin);
+    if (ev.ok && OPENS.has(ev.name)) { show("viewer"); refresh(); }
+    else if (ev.ok) refresh();
+  }
+  else if (ev.type === "error") e.error = ev.message;
+  else if (ev.type === "stopped") e.stopped = true;
+  else if (ev.type === "done") { e.stats = ev.stats; chat.totals = ev.totals; e.pending = null; }
+  paintRunning();
+}
+async function send() {
+  const text = input.value.trim();
+  if (!text || running) return;
+  input.value = ""; grow();
+  const entry = {role: "assistant", text: "", tools: [], model: ""};
+  chat.transcript.push({role: "user", text}, entry);
+  running = {entry}; renderLog();
+  running.el = $("log").querySelector(`[data-i="${chat.transcript.length - 1}"]`);
+  setBusy(true);
+  try {
+    const context = {selected, dataset: status && status.current ? status.current.name : null};
+    const r = await fetch("api/chat/send", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({message: text, context})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    const reader = r.body.getReader(), decoder = new TextDecoder(); let buffer = "";
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+        for (const line of chunk.split("\n")) if (line.startsWith("data: ")) {
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "start") entry.model = ev.model;
+          handle(ev);
+        }
+      }
+    }
+  } catch (e) { entry.error = e.message; }
+  running = null; setBusy(false);
+  try { chat = await (await fetch("api/chat")).json(); } catch (e) { /* keep the local copy */ }
+  renderLog(); renderStats(); refresh(); input.focus();
+}
+
+/* ---------- start ---------- */
+async function start() {
+  const w = localStorage.getItem("ngw-chat-w"); if (w) document.documentElement.style.setProperty("--chat-w", w);
+  if (localStorage.getItem("ngw-chat") === "0") setChat(false);
+  await refresh(); show((location.hash || "#atlas").slice(1));
+  try { chat = await (await fetch("api/chat")).json(); } catch (e) { /* server too old */ }
+  const saved = localStorage.getItem("ngw-key");
+  if (saved && !chat.settings.key_set) { await saveSettings({api_key: saved}); }
+  renderSettings(); renderLog(); renderStats();
+  if (!chat.settings.key_set) drawer("settings", $("setBtn"));
+}
+start();
+setInterval(() => { if (!running) refresh(); }, 4000);
 </script>
 </body>
 </html>

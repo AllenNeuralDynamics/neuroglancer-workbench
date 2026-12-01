@@ -364,6 +364,18 @@ def test_mcp_tools_over_the_protocol(wb: Workbench) -> None:
                 "review_summary",
                 "export_review",
                 "cells_in_regions",
+                "set_view",
+                "set_layer",
+                "describe_layer",
+                "add_annotations",
+                "select_segments",
+                "add_layer",
+                "remove_layer",
+                "edit_state",
+                "find_datasets",
+                "similar_datasets",
+                "open_dataset",
+                "find_assets",
             }
             calls = [
                 ("list_projects", {}),

@@ -377,7 +377,7 @@ PUBLIC = [
     "project_name", "genotype", "labelled_class", "cre_driver", "species", "sex", "age_days",
     "injection_materials", "injection_targets", "kind", "ng_url", "views", "thumb",
     "voxel_um", "extent_um", "n_channels", "n_cells", "n_spots", "genes", "scale_tier",
-    "thumb_space", "location",
+    "thumb_space", "location", "spots_by_gene",
 ]  # fmt: skip
 
 

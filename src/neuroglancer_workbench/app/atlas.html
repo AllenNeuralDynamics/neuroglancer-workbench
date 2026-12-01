@@ -222,6 +222,7 @@ function select(p) {
     `<div class="meta">${esc(p.location || "")}</div>`;
   $("copy").onclick = () => navigator.clipboard.writeText(p.ng_url).then(() => $("copy").textContent = "Copied");
   if (EMBEDDED) {
+    window.parent.postMessage({type: "ngw-selected", name: p.name}, location.origin);
     $("openApp").onclick = () => openInApp(p.ng_url, p.name);
     for (const a of $("detail").querySelectorAll("a.view")) a.onclick = ev => {
       if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;  // new tab as usual

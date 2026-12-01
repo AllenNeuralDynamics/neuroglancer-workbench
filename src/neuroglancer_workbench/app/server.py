@@ -12,11 +12,16 @@ Routes:
 - ``GET /api/status``: viewer address (or why it is unavailable), atlas availability, and
   a summary of the current view.
 - ``POST /api/open`` ``{"url": …, "name": …}``: open a Neuroglancer link in the live viewer.
+- ``GET /api/chat``: transcript, usage and settings of the chat.
+- ``POST /api/chat/send`` ``{"message": …, "context": {…}}``: run a chat turn; the reply
+  streams back as server-sent events (see :mod:`neuroglancer_workbench.app.chat`).
+- ``POST /api/chat/stop``, ``/api/chat/reset``, ``/api/chat/settings``.
 """
 
 from __future__ import annotations
 
 import json
+import queue
 import threading
 import webbrowser
 from http import HTTPStatus
@@ -27,6 +32,8 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from neuroglancer_workbench.app.atlas_page import DATA_FILE, render_page
+from neuroglancer_workbench.app.chat import ChatAgent
+from neuroglancer_workbench.atlas.query import AtlasError
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError
 
 MAX_BODY = 1_000_000  # bytes; inline Neuroglancer links can be long, but not this long
@@ -45,18 +52,49 @@ class AppServer:
         Address to listen on.
     port : int
         Port (0 picks a free one).
+    chat : ChatAgent or None
+        The chat agent; a default one (key from ``ANTHROPIC_API_KEY``) when None.
     """
 
     def __init__(
-        self, workbench: Workbench, atlas_site: Path | None, bind: str = "127.0.0.1", port: int = 0
+        self,
+        workbench: Workbench,
+        atlas_site: Path | None,
+        bind: str = "127.0.0.1",
+        port: int = 0,
+        chat: ChatAgent | None = None,
     ) -> None:
         """Bind the HTTP server (requests are served once ``start`` or ``serve_forever`` runs)."""
         self.workbench = workbench
         self.atlas_site = Path(atlas_site) if atlas_site else None
+        self.chat = chat or ChatAgent(workbench)
         self.current: dict[str, Any] | None = None  # what the app last opened
         self._page: tuple[int, bytes] | None = None  # rendered atlas page, by data mtime
         self.httpd = ThreadingHTTPServer((bind, port), _handler(self))
         self._thread: threading.Thread | None = None
+
+    def chat_stop(self) -> dict[str, Any]:
+        """Stop the running chat turn.
+
+        Returns
+        -------
+        dict
+            ``{"stopping": bool}``: whether a turn was running.
+        """
+        busy = self.chat.busy
+        self.chat.stop()
+        return {"stopping": busy}
+
+    def chat_reset(self) -> dict[str, Any]:
+        """Start a new conversation.
+
+        Returns
+        -------
+        dict
+            The chat state.
+        """
+        self.chat.reset()
+        return self.chat.state()
 
     @property
     def url(self) -> str:
@@ -109,6 +147,9 @@ class AppServer:
             and ``view`` (summary of the current view, or None).
         """
         out: dict[str, Any] = {"atlas": self.has_atlas(), "current": self.current, "view": None}
+        label = self.workbench.view_label()
+        if label and (not self.current or self.current.get("name") != label):
+            out["current"] = {"name": label}
         try:
             out["viewer_url"] = self.workbench.open_viewer()["viewer_url"]
         except WorkbenchError as err:
@@ -138,6 +179,24 @@ class AppServer:
         self.current = {"name": name, "url": url}
         out = {k: result[k] for k in ("viewer_url", "viewer_warning") if k in result}
         return {**out, "summary": result["summary"]}
+
+    def open_dataset(self, name: str) -> dict[str, Any]:
+        """Open an atlas dataset's best view in the live viewer.
+
+        Parameters
+        ----------
+        name : str
+            Dataset name (or a unique part).
+
+        Returns
+        -------
+        dict
+            The dataset, ``viewer_url`` (or ``viewer_warning``) and the view ``summary``.
+        """
+        result = self.workbench.open_dataset(name)
+        self.current = {"name": result["dataset"]["name"], "url": result["url"]}
+        keep = ("dataset", "viewer_url", "viewer_warning", "summary")
+        return {k: result[k] for k in keep if k in result}
 
     def start(self) -> AppServer:
         """Serve in a background thread (for use inside another server, e.g. MCP).
@@ -169,11 +228,12 @@ class AppServer:
             self.close()
 
     def close(self) -> None:
-        """Stop serving and release the port."""
+        """Stop serving, release the port and stop the chat's loop."""
         if self._thread is not None:
             self.httpd.shutdown()
             self._thread = None
         self.httpd.server_close()
+        self.chat.close()
 
 
 def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
@@ -244,6 +304,8 @@ def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
                 self._html(page.read_bytes())
             elif path == "/api/status":
                 self._json(app.status())
+            elif path == "/api/chat":
+                self._json(app.chat.state())
             elif path.startswith("/atlas/") and app.has_atlas():
                 relative = unquote(path[len("/atlas/") :]) or "index.html"
                 page = app.atlas_page() if relative == "index.html" else None
@@ -275,21 +337,55 @@ def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(data)
 
-        def do_POST(self) -> None:  # noqa: N802 - http.server naming
-            """Handle ``/api/open``."""
-            if urlparse(self.path).path != "/api/open":
-                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
-                return
+        def _body(self) -> dict[str, Any] | None:
+            """Read a JSON object body, answering 413/400 itself when it can't.
+
+            Returns
+            -------
+            dict or None
+                The body, or None after an error response.
+            """
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
                 self._json({"error": "request too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-                return
+                return None
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
-                url = body["url"]
-            except (ValueError, KeyError, TypeError) as err:
-                self._json({"error": f"bad request: {err!r}"}, HTTPStatus.BAD_REQUEST)
+            except ValueError as err:
+                self._json({"error": f"bad request: {err}"}, HTTPStatus.BAD_REQUEST)
+                return None
+            if not isinstance(body, dict):
+                self._json({"error": "bad request: expected an object"}, HTTPStatus.BAD_REQUEST)
+                return None
+            return body
+
+        def do_POST(self) -> None:  # noqa: N802 - http.server naming
+            """Handle the API's POST routes."""
+            path = urlparse(self.path).path
+            routes = {
+                "/api/open": self._open,
+                "/api/dataset": self._dataset,
+                "/api/chat/send": self._chat_send,
+                "/api/chat/stop": lambda body: self._json(app.chat_stop()),
+                "/api/chat/reset": lambda body: self._json(app.chat_reset()),
+                "/api/chat/settings": self._chat_settings,
+            }
+            if path not in routes:
+                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
+            body = self._body()
+            if body is not None:
+                routes[path](body)
+
+        def _open(self, body: dict[str, Any]) -> None:
+            """Open a link in the live viewer.
+
+            Parameters
+            ----------
+            body : dict
+                ``url`` and optional ``name``.
+            """
+            url = body.get("url")
             if not isinstance(url, str):
                 self._json({"error": "bad request: url must be text"}, HTTPStatus.BAD_REQUEST)
                 return
@@ -297,5 +393,78 @@ def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
                 self._json(app.open(url, body.get("name")))
             except WorkbenchError as err:
                 self._json({"error": str(err)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+
+        def _dataset(self, body: dict[str, Any]) -> None:
+            """Open an atlas dataset by name in the live viewer.
+
+            Parameters
+            ----------
+            body : dict
+                ``name``.
+            """
+            name = body.get("name")
+            if not isinstance(name, str) or not name:
+                self._json({"error": "bad request: name must be text"}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                self._json(app.open_dataset(name))
+            except (WorkbenchError, AtlasError) as err:
+                self._json({"error": str(err)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+
+        def _chat_settings(self, body: dict[str, Any]) -> None:
+            """Change chat settings.
+
+            Parameters
+            ----------
+            body : dict
+                ``model``, ``budget_usd``, ``api_key``, ``clear_key``.
+            """
+            try:
+                self._json(
+                    app.chat.configure(
+                        body.get("model"),
+                        body.get("budget_usd"),
+                        body.get("api_key"),
+                        bool(body.get("clear_key")),
+                    )
+                )
+            except (ValueError, TypeError) as err:
+                self._json({"error": str(err)}, HTTPStatus.BAD_REQUEST)
+
+        def _chat_send(self, body: dict[str, Any]) -> None:
+            """Run a chat turn, streaming its events as server-sent events.
+
+            Parameters
+            ----------
+            body : dict
+                ``message`` and optional ``context``.
+            """
+            text = body.get("message")
+            if not isinstance(text, str) or not text.strip():
+                self._json({"error": "bad request: message must be text"}, HTTPStatus.BAD_REQUEST)
+                return
+            context = body.get("context") if isinstance(body.get("context"), dict) else {}
+            if app.current and app.current.get("name") and "dataset" not in context:
+                context["dataset"] = app.current["name"]
+            events: queue.Queue = queue.Queue()
+            try:
+                app.chat.submit(text.strip(), context, events.put)
+            except RuntimeError as err:
+                self._json({"error": str(err)}, HTTPStatus.CONFLICT)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while True:
+                event = events.get()
+                try:
+                    self.wfile.write(f"data: {json.dumps(event, default=str)}\n\n".encode())
+                    self.wfile.flush()
+                except OSError:  # pragma: no cover - the page went away mid-reply (timing-bound)
+                    app.chat.stop()
+                    return
+                if event["type"] == "end":
+                    return
 
     return Handler

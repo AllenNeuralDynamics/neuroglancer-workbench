@@ -104,7 +104,8 @@ the link to the app (`postMessage`), which loads it in the live viewer and switc
 
 ## Next
 
-- MCP tools: `atlas_search(text|filters)`, `atlas_similar(asset, k)` and `atlas_open(asset)` (via `open_link`).
+- MCP tools are in: `find_datasets` (search, filters, `sort_by`), `similar_datasets` (map neighbours) and
+  `open_dataset`; the app's assistant uses them.
 - The chat panel beside the viewer and atlas tabs; `open_viewer` could return the app's address.
 - More families: exaSPIM (synthesized views), MRI, EM, BARseq/MERFISH points.
 - HCR cell-type composition from cell-by-gene tables; a pretrained image model for block D.

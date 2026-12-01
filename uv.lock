@@ -943,6 +943,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+app = [
+    { name = "anthropic" },
+    { name = "mcp" },
+    { name = "neuroglancer" },
+]
 atlas = [
     { name = "umap-learn" },
 ]
@@ -979,11 +984,14 @@ docs = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anthropic", marker = "extra == 'app'", specifier = ">=0.60" },
     { name = "anthropic", marker = "extra == 'evals'", specifier = ">=0.60" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.34" },
     { name = "duckdb", specifier = ">=1.1" },
+    { name = "mcp", marker = "extra == 'app'", specifier = ">=2.0,<3" },
     { name = "mcp", marker = "extra == 'evals'", specifier = ">=2.0,<3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0,<3" },
+    { name = "neuroglancer", marker = "extra == 'app'", specifier = ">=2.40" },
     { name = "neuroglancer", marker = "extra == 'live'", specifier = ">=2.40" },
     { name = "numcodecs", specifier = ">=0.13" },
     { name = "numpy", specifier = ">=1.26" },
@@ -991,7 +999,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "umap-learn", marker = "extra == 'atlas'", specifier = ">=0.5.7" },
 ]
-provides-extras = ["live", "s3", "mcp", "evals", "atlas"]
+provides-extras = ["live", "s3", "mcp", "evals", "atlas", "app"]
 
 [package.metadata.requires-dev]
 dev = [

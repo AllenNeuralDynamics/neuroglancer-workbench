@@ -47,6 +47,11 @@ evals = [
 atlas = [
     "umap-learn>=0.5.7",
 ]
+app = [
+    "anthropic>=0.60",
+    "mcp>=2.0,<3",
+    "neuroglancer>=2.40",
+]
 
 [dependency-groups]
 dev = [
