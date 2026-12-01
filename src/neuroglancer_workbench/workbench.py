@@ -638,7 +638,7 @@ class Workbench(ReviewTools, ViewTools):
         query : str
             Words that must all appear (name, mouse, project, genotype, genes, injections).
         family : str or None
-            ``hcr`` or ``smartspim``.
+            ``hcr``, ``smartspim``, ``exaspim``, ``mri`` or ``template``.
         labelled : str or None
             Labelled class from the genotype, e.g. ``inhibitory``.
         latest_only : bool

@@ -138,7 +138,7 @@ class AtlasIndex:
         query : str
             Words to match (name, mouse, project, genotype, genes, injections, …).
         family : str or None
-            ``hcr`` or ``smartspim``.
+            ``hcr``, ``smartspim``, ``exaspim``, ``mri`` or ``template``.
         labelled : str or None
             Labelled class, e.g. ``inhibitory``.
         latest_only : bool

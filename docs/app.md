@@ -56,7 +56,7 @@ flowchart LR
 
 | Tool | Does |
 |---|---|
-| `find_datasets` | Search the atlas: every word must match the name, mouse, project, genotype, genes or injections. Filters: `family` (hcr, smartspim), `labelled` (cells labelled by the genotype), `latest_only`. `sort_by` cells, spots, acquired or name. Each result lists its view kinds, location, cells, spots and spots per gene |
+| `find_datasets` | Search the atlas: every word must match the name, mouse, project, genotype, genes or injections. Filters: `family` (hcr, smartspim, exaspim, mri, template), `labelled` (cells labelled by the genotype), `latest_only`. `sort_by` cells, spots, acquired or name. Each result lists its view kinds, location, cells, spots and spots per gene |
 | `similar_datasets` | Nearest datasets on the atlas map (`layout` all, content, metadata, appearance) |
 | `open_dataset` | Open a dataset's best view, or a given kind (fused, atlas, tiles, spots), in the viewer |
 | `find_assets` | Any AIND asset in DocDB, any modality, raw or derived. Filters: mouse, project, name, modality, data level. Returns counts by modality and level plus the newest assets |
@@ -117,7 +117,8 @@ Measured on 2026-11-30 with haiku:
   - Each tool call is a chip with a spinner, then ✓ or ✗, its arguments and its time. Click a chip for the full
     arguments and the start of the result.
   - Replies render as streaming markdown, including tables, lists and code. Dataset names (`HCR_…`,
-    `SmartSPIM_…`) and Neuroglancer links in replies open in the viewer.
+    `SmartSPIM_…`, `exaSPIM_…`, processed MRI and `KimLab-DevCCF-…`) and Neuroglancer links in replies open in
+    the viewer.
   - Each reply's footer shows the model, tool count, time, time to first text, prompt tokens (% cached), output
     tokens and cost.
 - **⚙ Settings:**

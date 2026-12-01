@@ -28,8 +28,9 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
    "mark this view"); label_regions, review_summary, export_review, cells_in_regions.
 
 Beyond the packs: find_datasets / similar_datasets / open_dataset browse every AIND dataset
-with a Neuroglancer view (SmartSPIM brains, HCR rounds); find_assets searches DocDB for any
-asset. To adjust the open view use set_view (go to [x, y, z] µm, zoom, layout), set_layer
+with a Neuroglancer view (SmartSPIM and exaSPIM brains, HCR rounds, MRI scans, CCF templates);
+find_assets searches DocDB for any asset. To adjust the open view use set_view (go to [x, y, z]
+µm, zoom, layout), set_layer
 (contrast/LUT, colour, opacity, visibility), add_annotations, select_segments, add_layer,
 remove_layer, and edit_state for anything else. Coordinates are µm.
 
@@ -397,10 +398,11 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         """Search AIND datasets that have Neuroglancer views (the link atlas).
 
         query: words that must all match name, mouse id, project, genotype, genes,
-        injections. family: hcr | smartspim. labelled (cells labelled by the genotype):
+        injections. family: hcr | smartspim | exaspim | mri | template. labelled (cells
+        labelled by the genotype):
         inhibitory, excitatory, neuromodulatory, pan-neuronal, reporter-only, wild-type.
         sort_by: cells | spots (most first), acquired (newest first), name. Results list the
-        view kinds; "fused"/"atlas" are full views, "tiles" are stitching QC only.
+        view kinds; "fused"/"atlas"/"volume" are full views, "tiles" are stitching QC only.
         """
         return run(workbench.find_datasets, query, family, labelled, latest_only, limit, sort_by)
 

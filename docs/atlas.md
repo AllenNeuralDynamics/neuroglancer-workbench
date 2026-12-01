@@ -27,8 +27,8 @@ flowchart LR
 | Stage | Reads | Writes | Incremental by |
 |---|---|---|---|
 | **catalog** | One DocDB aggregation per family (public `…/v2/metadata_index/data_assets/aggregate`, no credentials), projecting identity, subject, genotype, project and injections | `assets.parquet` | `_last_modified` newer than the newest held (asset names are immutable) |
-| **links** | One anonymous `ListObjectsV2` per asset (plus `image_atlas_alignment/` and `image_tile_fusing/fused/` when present) and the best view's state JSON | `links.parquet` | Assets not yet indexed; failures retry |
-| **features** | Small files only: OME metadata, SmartSPIM count tables, HCR manifests and summary tables, one 2 KB byte range for HCR cell counts, and one coarse pyramid level per thumbnail channel | `features.parquet`, `site/thumbs/*.png` | Missing rows, rows from an older `VERSION`, rows with errors |
+| **links** | One anonymous `ListObjectsV2` per asset (plus `image_atlas_alignment/` and `image_tile_fusing/fused/` when present; a recursive listing for MRI and templates), the best view's state JSON, and the NIfTI volumes of synthesized MRI and template views | `links.parquet` | Assets not yet indexed; failures retry |
+| **features** | Small files only: OME metadata, SmartSPIM count tables, HCR manifests and summary tables, one 2 KB byte range for HCR cell counts, exaSPIM soma tables (~0.5 MB), and one coarse pyramid level per thumbnail channel (NIfTI volumes come from the cache) | `features.parquet`, `site/thumbs/*.png` | Missing rows, rows from an older `VERSION`, rows with errors |
 | **embed** | The three tables | `atlas.parquet`, `site/index.html` | Always recomputed (seconds) |
 
 Long stages save every 250 assets, so an interrupted run keeps its work. Metadata reads go through the shared
@@ -36,21 +36,37 @@ cache (`.cache/s3/...`). Zarr chunks for thumbnails are not cached; the PNGs are
 
 ## Families
 
-A family is a DocDB name filter with its own S3 layout. Add one in `atlas/catalog.py:FAMILIES`, then give it
+A family is a DocDB filter (mostly on the name) with its own S3 layout. Add one in
+`atlas/catalog.py:FAMILIES`, synthesize its view in `atlas/links.py:_synthesize` if it saves none, then give it
 features in `atlas/features.py:extract`.
 
 | Family | DocDB filter | Views found on S3 (checked 2026-11-30) |
 |---|---|---|
 | `smartspim` | `^SmartSPIM_.*_stitched_` (~5,200 assets, 45 projects) | `neuroglancer_config.json` (fused channels) at the root of nearly all; newer ones also have `image_atlas_alignment/neuroglancer_config.json` with the CCF parcellation, which ranks first |
 | `hcr` | `^HCR_.*_processed_` (~790 assets, 86 mice) | Mostly QC views: `radially_corrected_neuroglancer.json`, `camera_aligned_neuroglancer.json`, stitching and `cc_ng_*` crosstalk. Only ~135 have fused volumes; those without `fused_ng.json` get a **synthesized** fused view (a layer per channel, named by gene, with contrast from the data) |
+| `exaspim` | `^exaSPIM_.*_fusion_` (78 assets, 65 with a view) | None saved. A **synthesized** view of the top-level `fused.zarr` (else `fused-denoised.zarr`); the rest hold only metadata or an old `octree/` |
+| `mri` | `^[0-9]+_.*_processed_` with modality `MRI` (4 assets) | None saved. A **synthesized** 4-panel view of the scans under `NIfTI/` (`nifti://`): the largest scan (the anatomical one, 100 µm) is shown, the others are hidden layers; scout slices (`subvol`) are skipped. Raw scans are scanner files |
+| `template` | `^KimLab-DevCCF` (2 assets) | None saved. A **synthesized** view of the coarsest resolution (50 µm): the average template or T2 shown first, other contrasts hidden, integer annotation volumes as segmentation layers |
 
-Views are ranked: atlas and fused views first, then tile, spot and crosstalk QC views. The best view is the
-point's link; the others are listed in the side panel. Raw assets are not indexed (their processed child is the
-one to open). The page shows the newest processing of each acquisition by default; unticking the filter shows
+NIfTI views read each volume whole (Neuroglancer does too), so files over 50 MB are skipped. Their position is the
+volume centre from the sform (else qform), as Neuroglancer computes it. Synthesized views of exaSPIM and NIfTI
+volumes set contrast from the 10th–99.9th percentile of non-zero values, because their background or tissue fills
+the top of the histogram (HCR keeps the 1st–99.5th).
+
+Views are ranked: atlas, fused and volume views first, then tile, spot and crosstalk QC views. The best view is
+the point's link; the others are listed in the side panel. Raw assets are not indexed (their processed child is
+the one to open). The page shows the newest processing of each acquisition by default; unticking the filter shows
 reprocessings too.
 
-Not yet included: exaSPIM (no saved views; ~25 assets have `fused.zarr`, so views can be synthesized), MRI
-(NIfTI), V1DD EM (volumes outside `aind-open-data`), BARseq and MERFISH (tables only).
+Checked and not included (2026-12-01, every MRI, EM, BARseq/MAPseq and MERFISH record in DocDB listed in full;
+none has a saved Neuroglancer view):
+
+- **V1DD EM:** the two assets on `aind-open-data` hold materialization tables (Parquet, feather). The volumes
+  and segmentation live in the connectomics service their metadata names, `global.em.brain.allentech.org/v1dd`.
+- **BARseq / MAPseq:** MATLAB, R data, CSV and reports; no images. Cells could become points if the tables hold
+  CCF coordinates.
+- **MERFISH:** expression matrices (`h5ad`), plus TIFFs in one asset that would need converting.
+- `CCF-templates-resampled`: its label volumes are int64, which Neuroglancer can't show.
 
 ## Features
 
@@ -58,7 +74,7 @@ Not yet included: exaSPIM (no saved views; ~25 assets have `fused.zarr`, so view
 |---|---|---|
 | **A · identity** | family, project, labelled class and driver line (from the genotype), injection targets, age at acquisition | DocDB |
 | **B · scale** | log voxel size, log imaged volume, channels, labelled cells, spots, segmentation and annotation layers, pipeline stages present, scale tier (synapse → whole brain) | best view, OME metadata, family tables |
-| **C · content** | SmartSPIM: fraction of counted cells per CCF major division (Isocortex, OLF, HPF, … ). HCR: genes probed | `image_cell_quantification/*/cell_count_by_region.csv` with the Allen ontology; `processing_manifest.json` |
+| **C · content** | SmartSPIM: fraction of counted cells per CCF major division (Isocortex, OLF, HPF, … ). HCR: genes probed. exaSPIM: detected somas | `image_cell_quantification/*/cell_count_by_region.csv` with the Allen ontology; `processing_manifest.json`; `soma_detection/soma_locations_ccf.csv` |
 | **D · appearance** | 12-bin radial power spectrum (texture and scale), 8-bin intensity histogram of tissue, tissue fraction, aspect ratio | the thumbnail's projection |
 
 - **Labelled class** comes from the Cre driver in the genotype: `Slc32a1`, `Gad2`, `Sst`, `Pvalb`, `Vip`, … →
@@ -69,14 +85,16 @@ Not yet included: exaSPIM (no saved views; ~25 assets have `fused.zarr`, so view
   For HCR this separates mice with GFP in inhibitory and in excitatory neurons. The class is derived when
   layouts are computed, so rule changes (`atlas/catalog.py:CLASS_RULES`) need only `ngw atlas embed`.
 - **Cells:** SmartSPIM sums the counted cells over quantified channels. HCR uses the highest `cell_id` in
-  `unmixed_cell_by_gene.csv` (cells with spots), read from the file's last 2 KB.
+  `unmixed_cell_by_gene.csv` (cells with spots), read from the file's last 2 KB. exaSPIM counts the rows of its
+  soma table (sparse labelling: thousands of cells per brain).
 - **Spots:** HCR sums `kept_spots` over genes in the unmixing summary tables (`round_-1` is skipped; it repeats
   the round with placeholder gene names).
 - **Thumbnails** read the coarsest pyramid level whose longer side is at least 64 px (SmartSPIM level 7, about
   130 KB per channel; HCR level 6, about 1 MB). They show a z maximum projection of up to three channels (405 nm
   is skipped when others exist), in the standard channel palette. Older SmartSPIM fused stores stop at fine
   levels (hundreds of chunks), so their thumbnails come from the CCF-registered pyramid
-  (`image_atlas_alignment/<channel>/OMEZarr/image.zarr`; `thumb_space: ccf`).
+  (`image_atlas_alignment/<channel>/OMEZarr/image.zarr`; `thumb_space: ccf`). MRI and template thumbnails are
+  the central section of the main volume (a projection would show only the skull).
 
 ## Layouts
 
@@ -107,6 +125,8 @@ the link to the app (`postMessage`), which loads it in the live viewer and switc
 - MCP tools are in: `find_datasets` (search, filters, `sort_by`), `similar_datasets` (map neighbours) and
   `open_dataset`; the app's assistant uses them.
 - The chat panel beside the viewer and atlas tabs; `open_viewer` could return the app's address.
-- More families: exaSPIM (synthesized views), MRI, EM, BARseq/MERFISH points.
+- More families: V1DD EM (needs the connectomics service's volume and segmentation addresses, and whether they
+  need credentials), BARseq/MAPseq cells as points on the CCF (if the tables hold CCF coordinates), MERFISH.
+- exaSPIM somas per CCF division (the soma table is in CCF µm), like the SmartSPIM fingerprint.
 - HCR cell-type composition from cell-by-gene tables; a pretrained image model for block D.
 - A nightly Code Ocean capsule that runs `ngw atlas build` and captures the tables as a derived asset.

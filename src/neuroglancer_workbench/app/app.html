@@ -278,7 +278,7 @@ function inline(text) {
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => `<a href="${u}" data-url="${u}">${t}</a>`);
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, pre, u) =>
     `${pre}<a href="${u}" data-url="${u}">${u.includes("#!") ? "Neuroglancer link" : u.length > 60 ? u.slice(0, 57) + "…" : u}</a>`);
-  s = s.replace(/(^|[^\w/>"-])((?:HCR|SmartSPIM|exaSPIM)_[\w-]+_\d{4}-\d{2}-\d{2}_[\w-]+)/g,
+  s = s.replace(/(^|[^\w/>"-])((?:(?:HCR|SmartSPIM|exaSPIM)_[\w-]+|\d{6}_\d{4}-\d{2}-\d{2}_[\w-]+_processed|KimLab-DevCCF-[\w]+)_\d{4}-\d{2}-\d{2}_[\w-]+)/g,
     (m, pre, name) => `${pre}<span class="dataset" data-dataset="${name}" title="Open in the viewer">${name}</span>`);
   return s;
 }
