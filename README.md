@@ -196,6 +196,21 @@ uv run ngw atlas build --limit 20 --no-thumbs --out ../.cache/ngw-atlas-try   # 
 uv run ngw atlas serve --open                # http://127.0.0.1:8770/
 ```
 
+## Workbench app
+
+`ngw app` serves one local page with a **Viewer** tab (the live Neuroglancer viewer) and an **Atlas** tab. Picking
+a dataset in the atlas and pressing *Open in viewer* loads its view in the live viewer; the header shows what is
+open, with a link to open it in a new tab. The chat panel (phase 4) will be added as a further tab.
+
+```bash
+uv sync --extra live                         # the live viewer
+uv run ngw app --open                        # http://127.0.0.1:8771/
+uv run ngw mcp --app                         # MCP server plus the app, sharing one viewer with the agent
+```
+
+With `ngw mcp --app`, views the agent builds (`run_recipe`, `open_link`) appear in the app's Viewer tab, and
+datasets picked in the atlas are what `get_view` and `screenshot` see. The app's address is printed to stderr.
+
 ## Installation
 
 If you choose to clone the repository, you can install the package by running the following command from the root directory of the repository:

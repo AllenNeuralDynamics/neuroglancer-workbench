@@ -337,7 +337,59 @@ def _mcp(args: argparse.Namespace) -> int:
     except LinkError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    serve(workbench, args.transport)
+    app = None
+    if args.app is not None:
+        from neuroglancer_workbench.app.server import AppServer  # noqa: PLC0415
+
+        app = AppServer(workbench, _atlas_site(args.atlas), port=args.app).start()
+        print(f"workbench app: {app.url}", file=sys.stderr)  # stdout carries MCP
+    try:
+        serve(workbench, args.transport)
+    finally:
+        if app is not None:
+            app.close()
+    return 0
+
+
+def _atlas_site(folder: str | None) -> Path:
+    """Return the atlas site folder.
+
+    Parameters
+    ----------
+    folder : str or None
+        Atlas folder (``--atlas``); defaults to ``<cache>/ngw-atlas``.
+
+    Returns
+    -------
+    Path
+        ``<atlas folder>/site``.
+    """
+    return (Path(folder) if folder else default_cache_dir() / "ngw-atlas") / "site"
+
+
+def _app(args: argparse.Namespace) -> int:
+    """Serve the workbench app (live viewer + atlas) until interrupted.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``app`` arguments.
+
+    Returns
+    -------
+    int
+        0 after the server stops, 1 if the link store setting is invalid.
+    """
+    from neuroglancer_workbench.app.server import AppServer  # noqa: PLC0415
+
+    try:
+        workbench = Workbench(Path(args.packs) if args.packs else None)
+    except LinkError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    app = AppServer(workbench, _atlas_site(args.atlas), args.bind, args.port)
+    print(f"workbench app: {app.url}", flush=True)
+    app.serve_forever(open_browser=args.open)
     return 0
 
 
@@ -814,7 +866,26 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument(
         "--transport", choices=["stdio", "streamable-http"], default="stdio", help="MCP transport"
     )
+    mcp.add_argument(
+        "--app",
+        type=int,
+        nargs="?",
+        const=8771,
+        metavar="PORT",
+        help="also serve the workbench app, sharing the agent's viewer (default port 8771)",
+    )
+    mcp.add_argument("--atlas", help="atlas folder for the app (default: <cache>/ngw-atlas)")
     mcp.set_defaults(func=_mcp)
+
+    app = groups.add_parser("app", help="serve the workbench app: live viewer and atlas tabs")
+    app.add_argument(
+        "--packs", help=f"directory holding packs (default: ${PACKS_ENV} or ./projects)"
+    )
+    app.add_argument("--atlas", help="atlas folder (default: <cache>/ngw-atlas)")
+    app.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
+    app.add_argument("--port", type=int, default=8771, help="port (0: any free port)")
+    app.add_argument("--open", action="store_true", help="open the app in a browser")
+    app.set_defaults(func=_app)
 
     evals = groups.add_parser("eval", help="evaluate models driving the MCP tools")
     eval_cmds = evals.add_subparsers(dest="command", required=True)

@@ -98,10 +98,14 @@ layout and colour-by selectors (family, project, labelled cells, driver, scale, 
 search box (name, mouse, genes, genotype, injections); filters for the newest processing and for thumbnails; a
 clickable legend that hides categories; pan, zoom and double-click to reset.
 
+The same page is the **Atlas tab of the workbench app** (`ngw app`). The app renders it from `site/atlas.json`
+with the current template, so page changes need no rebuild. Embedded, *Open in viewer* and the view links send
+the link to the app (`postMessage`), which loads it in the live viewer and switches to the Viewer tab.
+
 ## Next
 
 - MCP tools: `atlas_search(text|filters)`, `atlas_similar(asset, k)` and `atlas_open(asset)` (via `open_link`).
-- An atlas panel in the in-app chat viewer.
+- The chat panel beside the viewer and atlas tabs; `open_viewer` could return the app's address.
 - More families: exaSPIM (synthesized views), MRI, EM, BARseq/MERFISH points.
 - HCR cell-type composition from cell-by-gene tables; a pretrained image model for block D.
 - A nightly Code Ocean capsule that runs `ngw atlas build` and captures the tables as a derived asset.
