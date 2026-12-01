@@ -73,11 +73,11 @@ const LAYOUT_HELP = {
   all: "Metadata, scale (voxel, extent, cells, spots) and appearance together.",
   metadata: "Family, project, labelled cells, driver line, injections. Datasets with identical metadata are packed together.",
   appearance: "Image features of the thumbnails only.",
-  scale: "x: log voxel size (spread by acquisition date within a size), y: log imaged volume (no projection)."};
+  scale: "Fixed log axes from synapses to whole brains. x: voxel size (spread by acquisition date within a size), y: imaged volume."};
 const $ = id => document.getElementById(id);
 const canvas = $("plot"), ctx = canvas.getContext("2d"), tip = $("tip");
-const state = {layout: DATA.layouts[0], colorBy: "family", hidden: new Set(), query: "", selected: null,
-  view: {x: 0, y: 0, k: 1}, colors: {}};
+const state = {layout: DATA.layouts.includes("all") ? "all" : DATA.layouts[0], colorBy: "project_name",
+  hidden: new Set(), query: "", selected: null, view: {x: 0, y: 0, k: 1}, colors: {}};
 let visible = [];
 
 function fmt(v) {
@@ -92,6 +92,7 @@ function catOf(p) { const v = p[state.colorBy]; return v === null || v === undef
 function setup() {
   for (const name of DATA.layouts) $("layout").add(new Option(name, name));
   for (const [k, v] of Object.entries(COLOR_FIELDS)) $("colorBy").add(new Option(v, k));
+  $("layout").value = state.layout; $("colorBy").value = state.colorBy;
   $("summary").textContent = `${DATA.points.length.toLocaleString()} datasets · ${DATA.reducer} · ${DATA.generated}`;
   $("layout").onchange = e => { state.layout = e.target.value; fit(); refresh(); };
   $("colorBy").onchange = e => { state.colorBy = e.target.value; state.hidden.clear(); refresh(); };
@@ -119,7 +120,7 @@ function refresh() {
   for (const p of DATA.points) if (passesFilters(p)) counts[catOf(p)] = (counts[catOf(p)] || 0) + 1;
   const cats = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   state.colors = {};
-  cats.forEach(([c], i) => state.colors[c] = c === "(none)" || i >= PALETTE.length ? OTHER : PALETTE[i]);
+  cats.forEach(([c], i) => state.colors[c] = c === "(none)" || c === "unknown" || i >= PALETTE.length ? OTHER : PALETTE[i]);
   $("legend").innerHTML = cats.map(([c, n]) =>
     `<div data-c="${esc(c)}" class="${state.hidden.has(c) ? "off" : ""}"><span class="sw" style="background:${state.colors[c]}"></span>` +
     `<span>${esc(c)}</span><span class="n">${n}</span></div>`).join("");
@@ -139,8 +140,56 @@ function resize() {
   canvas.width = r.width * d; canvas.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0);
 }
 function fit() { state.view = {x: 0, y: 0, k: 1}; }
+
+/* Scale layout: fixed log axes. x bands say what a voxel resolves, y bands how much is imaged. */
+const LENGTH_TICKS = [[-3, "1 nm"], [-2, "10 nm"], [-1, "100 nm"], [0, "1 µm"], [1, "10 µm"], [2, "100 µm"]];
+const VOLUME_TICKS = [[3, "10³ µm³"], [6, "10⁶ µm³"], [9, "1 mm³"], [12, "1000 mm³"]];
+const RESOLVES = [[-3, -1.5, "synapses"], [-1.5, 0.5, "cells, spots"], [0.5, 1.5, "cell bodies"], [1.5, 2.5, "regions"]];
+// Matches the scale tiers (largest imaged side 100 µm, 1 mm, 6 mm), as volumes of cubes.
+const IMAGED = [[3, 6, "cell"], [6, 9, "circuit"], [9, 11.33, "region"], [11.33, 14, "whole brain"]];
+function axesOf() { return state.layout === "scale" ? (DATA.axes || {}).scale || null : null; }
+function drawAxes() {
+  const axes = axesOf();
+  if (!axes) return;
+  const [x0, x1] = axes.x, [y0, y1] = axes.y;
+  const at = (lx, ly) => toScreen([(lx - x0) / (x1 - x0), (ly - y0) / (y1 - y0)]);
+  const [left, bottom] = at(x0, y0), [right, top] = at(x1, y1);
+  ctx.save();
+  ctx.font = "11px system-ui, sans-serif";
+  RESOLVES.forEach(([a, b, label], i) => {
+    const [xa] = at(a, y0), [xb] = at(b, y0);
+    ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.025)" : "rgba(255,255,255,0.05)";
+    ctx.fillRect(xa, top, xb - xa, bottom - top);
+    ctx.fillStyle = "#6f7884"; ctx.textAlign = "center";
+    ctx.fillText(label, (xa + xb) / 2, top - 6);
+  });
+  ctx.strokeStyle = "#2a3038"; ctx.lineWidth = 1; ctx.fillStyle = "#8a94a0";
+  for (const [v, label] of LENGTH_TICKS) {
+    const [x] = at(v, y0);
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+    ctx.textAlign = "center"; ctx.fillText(label, x, bottom + 14);
+  }
+  for (const [v, label] of VOLUME_TICKS) {
+    const [, y] = at(x0, v);
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(label, left - 5, y + 4);
+  }
+  ctx.textAlign = "left"; ctx.fillStyle = "#6f7884";
+  for (const [a, b, label] of IMAGED) {
+    const [, ya] = at(x1, a), [, yb] = at(x1, b);
+    ctx.save(); ctx.translate(right + 12, (ya + yb) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center"; ctx.fillText(label, 0, 0); ctx.restore();
+    ctx.beginPath(); ctx.moveTo(right + 2, yb + 2); ctx.lineTo(right + 2, ya - 2); ctx.stroke();
+  }
+  ctx.fillStyle = "#d8dde3"; ctx.textAlign = "center";
+  ctx.fillText("voxel size →", (left + right) / 2, bottom + 30);
+  ctx.save(); ctx.translate(left - 52, (top + bottom) / 2); ctx.rotate(-Math.PI / 2);
+  ctx.fillText("imaged volume →", 0, 0); ctx.restore();
+  ctx.strokeStyle = "#3a414b"; ctx.strokeRect(left, top, right - left, bottom - top);
+  ctx.restore();
+}
 function toScreen(xy) {
-  const r = canvas.getBoundingClientRect(), pad = 30, s = Math.min(r.width, r.height) - 2 * pad;
+  const r = canvas.getBoundingClientRect(), pad = axesOf() ? 64 : 30, s = Math.min(r.width, r.height) - 2 * pad;
   const ox = (r.width - s) / 2, oy = (r.height - s) / 2;
   const x = ox + xy[0] * s, y = oy + (1 - xy[1]) * s;
   return [(x - r.width / 2) * state.view.k + r.width / 2 + state.view.x, (y - r.height / 2) * state.view.k + r.height / 2 + state.view.y];
@@ -148,6 +197,7 @@ function toScreen(xy) {
 function draw() {
   const r = canvas.getBoundingClientRect();
   ctx.clearRect(0, 0, r.width, r.height);
+  drawAxes();
   const radius = Math.max(2.5, Math.min(7, 3 * Math.sqrt(state.view.k)));
   const dim = Boolean(state.query);
   for (const pass of dim ? [false, true] : [true]) {

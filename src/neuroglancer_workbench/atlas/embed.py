@@ -13,7 +13,7 @@ distance to the nearest other point. Reducing thousands of exact duplicates inst
 them into hundreds of tiny islands with no global structure.
 
 The ``scale`` layout is not a projection: x is log voxel size, spread slightly within each voxel
-size by acquisition date, and y is log imaged volume.
+size by acquisition date, and y is log imaged volume, both on fixed axes (``SCALE_AXES``).
 """
 
 from __future__ import annotations
@@ -53,6 +53,9 @@ TOP = 30  # at most this many columns per group
 PACK = 0.45  # duplicates fill this fraction of the distance to the nearest other point
 SCALE_BAND = 0.02  # log10 units of x spread per sqrt(datasets) sharing a voxel size …
 SCALE_BAND_MAX = 0.3  # … up to this width
+# Fixed axes of the scale layout (log10), so it reads as the synapse -> whole-brain continuum and
+# keeps its meaning as families are added: voxel size 1 nm – 300 µm, imaged volume 1e3 – 1e14 µm³.
+SCALE_AXES = {"x": (-3.0, 2.5), "y": (3.0, 14.0)}
 
 
 def _top(values: Iterable[Any], n: int, min_count: int = 1) -> list[str]:
@@ -389,6 +392,25 @@ def scale_points(rows: list[dict[str, Any]]) -> np.ndarray:
     return points
 
 
+def scale_unit(points: np.ndarray) -> np.ndarray:
+    """Map scale points onto the unit square of the fixed ``SCALE_AXES`` (clipped).
+
+    Parameters
+    ----------
+    points : np.ndarray
+        ``(rows, 2)`` log voxel size and log imaged volume.
+
+    Returns
+    -------
+    np.ndarray
+        Points in 0–1 (NaN rows stay NaN).
+    """
+    out = points.astype(float).copy()
+    for axis, (low, high) in enumerate(SCALE_AXES.values()):
+        out[:, axis] = np.clip((out[:, axis] - low) / (high - low), 0.0, 1.0)
+    return out
+
+
 def merge(
     assets: list[dict[str, Any]], links: list[dict[str, Any]], features: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -468,7 +490,7 @@ def embed(
             matrix = np.hstack([ready[k][subset] * w for k, w in weights.items()])
             points[subset] = reduce_unique(matrix, reducer, **settings)
         _store(rows, layout, _unit(points))
-    _store(rows, "scale", _unit(scale_points(rows)))
+    _store(rows, "scale", scale_unit(scale_points(rows)))
     public = [_public(r) for r in rows]
     write_rows(directory / ATLAS, public, json_columns=("views",))
     return public, reducer_name or "custom"

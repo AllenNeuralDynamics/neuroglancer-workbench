@@ -114,7 +114,22 @@ common in metadata: 5,768 datasets have only 423 distinct metadata rows.
 | scale | Not a projection: x = log voxel size, y = log imaged volume | – |
 
 In `scale`, datasets sharing a voxel size (to 0.01 in log10) spread in x by acquisition date, oldest left. Each band
-is `0.02·sqrt(n)` log units wide, up to 0.3: big groups become visible bands, single datasets stay put.
+is `0.02·sqrt(n)` log units wide, up to 0.3: big groups become visible bands, single datasets stay put. The axes are
+fixed (`embed.SCALE_AXES`: voxel 1 nm – 300 µm, volume 10³ – 10¹⁴ µm³), so the plot reads as the synapse → whole
+brain continuum and keeps its meaning as families are added. The page draws decade ticks, x bands for what a voxel
+resolves (synapses, cells and spots, cell bodies, regions) and y bands for the scale tiers (cell, circuit, region,
+whole brain, as volumes of cubes with the tier's side).
+
+**PLACE (checked 2026-12-01).** PLACE is 408 HCR-named assets from 20 mice (`HCR_<mouse>[-s<slice>-ls<n>|-r<n>]_…`),
+so the `hcr` family already holds them.
+- **Views:** 66 have a fused `fused_ng.json`, at 0.23 µm in xy and 0.9 µm in z. The newer ones read
+  `image_tile_fusing/fused_rhapso/` and older ones `fusion/ch_*`. 180 have only tile QC views (no fused data on S3),
+  and 87 hold only metadata.
+- **Saved views:** they have no camera position; opened through the workbench they are centred and fit.
+- **Metadata gaps:**
+  - The expansion factor isn't recorded, so the map plots sample-space voxels (0.09–0.23 µm), not the
+    near-synapse scale in tissue.
+  - Protein targets are placeholders (`gene_0`…).
 
 **How these were chosen (2026-12-01).** The scores are, for each dataset, the share of its 15 nearest map
 neighbours that have the same project, labelled class or driver line.
