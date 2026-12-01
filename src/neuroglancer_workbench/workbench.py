@@ -20,10 +20,12 @@ from neuroglancer_workbench.engine import (
     HttpSource,
     View,
     default_cache_dir,
+    nifti,
     render_recipe,
 )
 from neuroglancer_workbench.engine.context import RenderContext
 from neuroglancer_workbench.engine.discovery import discover
+from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
 from neuroglancer_workbench.engine.state import PANEL_PIXELS
 from neuroglancer_workbench.engine.zarr import extent_um
@@ -553,13 +555,17 @@ class Workbench(ReviewTools, ViewTools):
             if not isinstance(layer, dict) or layer.get("type") != "image":
                 continue
             url = layer_url(layer.get("source"))
-            if not url or ".zarr" not in url:
+            if not url or not (".zarr" in url or NIFTI.search(url)):
                 continue
             try:
-                bounds = extent_um(self.source, url.rstrip("/"))
+                if NIFTI.search(url):
+                    center, size = nifti.world_box_um(nifti.read_header(self.source, url))
+                    bounds = {a: (c - s / 2, c + s / 2) for a, c, s in zip("xyz", center, size)}
+                else:
+                    bounds = extent_um(self.source, url.rstrip("/"))
                 center = [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
                 state["position"] = um_to_position(state, center)
-            except (SourceError, KeyError, ViewError):
+            except (SourceError, KeyError, ViewError, NiftiError):
                 continue  # try the next image layer
             if not state.get("crossSectionScale"):
                 width = (bounds["x"][1] - bounds["x"][0]) / um_per_unit(state)

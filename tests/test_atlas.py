@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import math
 import struct
 import sys
 import threading
@@ -1050,6 +1051,52 @@ def test_embed_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert name == "umap"
     assert reduce(np.arange(60.0).reshape(20, 3)).shape == (20, 2)
     assert reduce(np.arange(6.0).reshape(2, 3)).shape == (2, 2)
+
+
+def test_layout_shaping() -> None:
+    """Weighted groups, duplicate packing, and voxel-size bands in the scale layout."""
+    group = embed._group(["a", "a", "b", None], 2.0, min_count=2)
+    assert np.allclose(np.linalg.norm(group[0] - group[2]), 2.0)  # "b" pooled into "other"
+    multi = embed._group([["x", "y"], ["x"], []], 1.0, multi=True)
+    assert np.allclose(np.linalg.norm(multi, axis=1), [1 / math.sqrt(2), 1 / math.sqrt(2), 0])
+    # Five copies of one row and one other row: copies ring their shared point, inside the gap.
+    matrix = np.array([[0.0, 0.0]] * 5 + [[10.0, 0.0]])
+    calls = []
+
+    def reducer(m: np.ndarray, **settings: float) -> np.ndarray:
+        """Record the rows reduced and return them as points.
+
+        Parameters
+        ----------
+        m : np.ndarray
+            Rows.
+        **settings : float
+            UMAP settings.
+
+        Returns
+        -------
+        np.ndarray
+            The rows.
+        """
+        calls.append((len(m), settings))
+        return m
+
+    points = embed.reduce_unique(matrix, reducer, n_neighbors=7)
+    assert calls == [(2, {"n_neighbors": 7})]
+    radii = np.linalg.norm(points[:5], axis=1)
+    assert len({tuple(p) for p in points[:5].round(6)}) == 5 and radii.max() < embed.PACK * 10
+    assert points[5].tolist() == [10.0, 0.0]
+    assert embed.reduce_unique(np.ones((3, 2)), reducer).tolist() == [[1.0, 1.0]] * 3
+    rows = [
+        {"name": n, "acquired": a, "log_voxel": v, "log_extent": 1.0}
+        for n, a, v in [("b", "2024", 0.255), ("a", "2023", 0.2551), ("c", None, 2.0),
+                        ("d", "2025", None)]
+    ]  # fmt: skip
+    points = embed.scale_points(rows)
+    width = embed.SCALE_BAND * math.sqrt(2)
+    assert points[1, 0] == pytest.approx(0.2551 - width / 2)  # oldest left
+    assert points[0, 0] == pytest.approx(0.255 + width / 2)
+    assert points[2, 0] == 2.0 and np.isnan(points[3, 0])
 
 
 def test_page(built: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:

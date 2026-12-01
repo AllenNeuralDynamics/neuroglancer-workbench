@@ -21,7 +21,7 @@ from neuroglancer_workbench.atlas.store import loads
 
 PLACEHOLDER = "/*__ATLAS_DATA__*/null"
 DATA_FILE = "atlas.json"
-LAYOUT_ORDER = ["all", "content", "metadata", "appearance", "scale"]
+LAYOUT_ORDER = ["all", "metadata", "appearance", "scale"]
 LIST_FIELDS = ("injection_materials", "injection_targets", "genes", "extent_um")
 
 

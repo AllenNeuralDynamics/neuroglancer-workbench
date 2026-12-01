@@ -70,11 +70,10 @@ const OTHER = "#555b63";
 const COLOR_FIELDS = {family: "Dataset family", project_name: "Project", labelled_class: "Labelled cells (genotype)",
   cre_driver: "Driver line", scale_tier: "Scale", kind: "Best view", subject_id: "Mouse", species: "Species"};
 const LAYOUT_HELP = {
-  all: "Metadata, scale, content and appearance together.",
-  content: "Metadata, scale (voxel, extent, cells, spots) and content (CCF fingerprint, genes).",
-  metadata: "Project, genotype, injections, age.",
+  all: "Metadata, scale (voxel, extent, cells, spots) and appearance together.",
+  metadata: "Family, project, labelled cells, driver line, injections. Datasets with identical metadata are packed together.",
   appearance: "Image features of the thumbnails only.",
-  scale: "x: log voxel size, y: log imaged volume (no projection)."};
+  scale: "x: log voxel size (spread by acquisition date within a size), y: log imaged volume (no projection)."};
 const $ = id => document.getElementById(id);
 const canvas = $("plot"), ctx = canvas.getContext("2d"), tip = $("tip");
 const state = {layout: DATA.layouts[0], colorBy: "family", hidden: new Set(), query: "", selected: null,

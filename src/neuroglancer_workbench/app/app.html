@@ -108,6 +108,14 @@
     padding: 10px 12px; border-radius: 6px; max-width: 420px; display: none; z-index: 5; }
   #busy { position: fixed; left: 30%; top: 52px; background: var(--panel); border: 1px solid var(--line);
     padding: 6px 12px; border-radius: 6px; display: none; z-index: 5; }
+  #linkPanel { position: fixed; top: 44px; right: 12px; width: 440px; z-index: 6; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 24px #0008; }
+  #linkPanel .lp-title { font-weight: 600; margin: 2px 0 6px; }
+  #linkPanel .lp-title:not(:first-child) { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+  #linkIn { width: 100%; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
+  #linkIn:focus { outline: none; border-color: var(--accent); }
+  #toast.ok { background: #1d3a26; border-color: #33704a; color: #d6f3de; }
 </style>
 </head>
 <body>
@@ -116,8 +124,21 @@
   <button class="tab" data-tab="viewer">Viewer</button>
   <button class="tab" data-tab="atlas">Atlas</button>
   <div id="now"></div>
+  <button class="hbtn" id="linkBtn" title="Open your own Neuroglancer link, or copy and export this view">Link</button>
   <button class="hbtn on" id="chatToggle" title="Show or hide the chat (Ctrl+/)">Chat</button>
 </header>
+<div id="linkPanel" hidden>
+  <div class="lp-title">Open a Neuroglancer link</div>
+  <textarea id="linkIn" rows="3" placeholder="Paste a Neuroglancer URL, an s3:// or gs:// state file, or state JSON"></textarea>
+  <div class="row"><button class="btn" id="linkOpen">Open</button>
+    <button class="btn ghost" id="linkFile">Load .json…</button><input type="file" id="linkFileIn" accept=".json,application/json" hidden>
+    <span class="small" style="margin-left:auto">Ctrl+V anywhere also opens a link</span></div>
+  <div class="lp-title">Current view</div>
+  <div class="row"><button class="btn ghost" id="linkCopy">Copy link</button>
+    <button class="btn ghost" id="linkSave">Download .json</button>
+    <button class="btn ghost" id="linkTab">Open in new tab</button></div>
+  <div class="small" id="linkInfo">Includes your edits in the viewer. Links are short when NGW_LINK_STORE is set; otherwise they carry the whole view.</div>
+</div>
 <div id="body">
   <main>
     <section class="pane" id="pane-viewer"><div class="empty" id="viewerEmpty">Starting the live viewer…</div></section>
@@ -170,7 +191,7 @@ const SUGGESTIONS = [
 const OPENS = new Set(["open_dataset", "open_link", "run_recipe", "start_review"]);
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
-function toast(text) { const t = $("toast"); t.innerHTML = text; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 8000); }
+function toast(text, ok) { const t = $("toast"); t.innerHTML = text; t.classList.toggle("ok", !!ok); t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ok ? 3000 : 8000); }
 function money(v) { return v == null ? "–" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(3); }
 function num(v) { return v == null ? "–" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : String(v); }
 function secs(v) { return v == null ? "–" : v.toFixed(1) + " s"; }
@@ -251,6 +272,75 @@ window.addEventListener("message", ev => {
   if (ev.data.type === "ngw-open" && typeof ev.data.url === "string") openLink(ev.data.url, ev.data.name);
   if (ev.data.type === "ngw-selected") selected = ev.data.name;
 });
+
+/* ---------- bring your own link; copy and export ---------- */
+function looksLikeLink(text) {
+  const t = text.trim();
+  return /^https?:\/\/\S+#!\S/.test(t) || /^(s3|gs):\/\/\S+\.json$/.test(t) || (t.startsWith("{") && t.includes('"layers"'));
+}
+function setLinkPanel(on) {
+  $("linkPanel").hidden = !on; $("linkBtn").classList.toggle("on", on);
+  if (on) $("linkIn").focus();
+}
+$("linkBtn").onclick = () => setLinkPanel($("linkPanel").hidden);
+document.addEventListener("mousedown", ev => {
+  if (!$("linkPanel").hidden && !$("linkPanel").contains(ev.target) && ev.target !== $("linkBtn")) setLinkPanel(false);
+});
+async function openPasted(text, name) {
+  if (!text.trim()) return;
+  setLinkPanel(false);
+  await openLink(text.trim(), name || "your link");
+  $("linkIn").value = "";
+}
+$("linkOpen").onclick = () => openPasted($("linkIn").value);
+$("linkIn").addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); openPasted($("linkIn").value); }
+  if (ev.key === "Escape") setLinkPanel(false);
+});
+$("linkFile").onclick = () => $("linkFileIn").click();
+$("linkFileIn").onchange = async () => {
+  const file = $("linkFileIn").files[0]; $("linkFileIn").value = "";
+  if (file) await openPasted(await file.text(), file.name.replace(/\.json$/i, ""));
+};
+document.addEventListener("paste", ev => {
+  const target = ev.target;
+  if (target && (target.closest("textarea, input, [contenteditable]"))) return;
+  const text = (ev.clipboardData || window.clipboardData).getData("text");
+  if (text && looksLikeLink(text)) { ev.preventDefault(); openPasted(text); }
+});
+async function exported() {
+  const r = await fetch("api/export");
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || r.statusText);
+  return out;
+}
+function linkNote(out) {
+  const kind = out.short ? "short link" : `${num(out.chars)}-character link`;
+  return out.warnings && out.warnings.length ? `${kind}. ${esc(out.warnings[0])}` : kind;
+}
+$("linkCopy").onclick = async () => {
+  try {
+    const out = await exported();
+    await navigator.clipboard.writeText(out.url);
+    $("linkInfo").innerHTML = `Copied a ${linkNote(out)}.`;
+    toast("Link copied", true);
+  } catch (e) { toast(`Couldn't copy the link: ${esc(e.message)}`); }
+};
+$("linkSave").onclick = async () => {
+  try {
+    const out = await exported();
+    const blob = new Blob([JSON.stringify(out.state, null, 2)], {type: "application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${String(out.name).replace(/[^\w.-]+/g, "_")}.ng.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $("linkInfo").textContent = `Saved ${a.download}. Load it again with "Load .json…", or paste it into Neuroglancer's state editor ({}).`;
+  } catch (e) { toast(`Couldn't export the view: ${esc(e.message)}`); }
+};
+$("linkTab").onclick = async () => {
+  try { window.open((await exported()).url, "_blank", "noopener"); }
+  catch (e) { toast(`Couldn't open the view: ${esc(e.message)}`); }
+};
 
 /* ---------- layout: chat toggle and resize ---------- */
 function setChat(on) {

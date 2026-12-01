@@ -37,7 +37,8 @@ flowchart LR
   | Route | Does |
   |---|---|
   | `GET /api/status` | Viewer URL, atlas availability, what is open, a view summary |
-  | `POST /api/open` | Open a Neuroglancer link in the live viewer |
+  | `POST /api/open` | Open a Neuroglancer link in the live viewer (also a bare `s3://`/`gs://` state file, or the state JSON) |
+  | `GET /api/export` | A link to the current view, with the user's edits (short when `NGW_LINK_STORE` is set), its length and the state JSON |
   | `POST /api/dataset` | Open an atlas dataset by name |
   | `GET /api/chat` | Transcript, per-turn stats, totals, settings |
   | `POST /api/chat/send` | Run a turn; events stream back as server-sent events |
@@ -57,7 +58,7 @@ flowchart LR
 | Tool | Does |
 |---|---|
 | `find_datasets` | Search the atlas: every word must match the name, mouse, project, genotype, genes or injections. Filters: `family` (hcr, smartspim, exaspim, mri, template), `labelled` (cells labelled by the genotype), `latest_only`. `sort_by` cells, spots, acquired or name. Each result lists its view kinds, location, cells, spots and spots per gene |
-| `similar_datasets` | Nearest datasets on the atlas map (`layout` all, content, metadata, appearance) |
+| `similar_datasets` | Nearest datasets on the atlas map (`layout` all, metadata, appearance, scale) |
 | `open_dataset` | Open a dataset's best view, or a given kind (fused, atlas, tiles, spots), in the viewer |
 | `find_assets` | Any AIND asset in DocDB, any modality, raw or derived. Filters: mouse, project, name, modality, data level. Returns counts by modality and level plus the newest assets |
 | `list_projects`, `describe_project`, `describe_dataset`, `run_recipe`, `start_review`, … | The pack recipes and region reviews, as before |
@@ -111,6 +112,14 @@ Measured on 2026-11-30 with haiku:
 
 ## Panel
 
+- **Link button (header):** bring your own view, and take the current one with you.
+  - **Open:** paste a Neuroglancer URL, an `s3://`/`gs://` state file or state JSON (Ctrl+Enter), or load a
+    `.json` file. Pasting a link anywhere outside a text box (Ctrl+V) also opens it. The view then becomes the
+    current one, so the assistant can change it.
+  - **Current view:** *Copy link* puts a link on the clipboard. The link includes edits made in the viewer and is
+    short (state saved to S3) when `NGW_LINK_STORE=s3://bucket/prefix/` is set; otherwise it carries the whole
+    state. *Download .json* saves the state as `<name>.ng.json`. *Open in new tab* opens it in Neuroglancer.
+  - Pasted NIfTI and zarr layers without a camera are centred on the first image volume and zoomed to fit.
 - **Chat header:** the model selector; 📊 stats; ⚙ settings; ＋ new conversation.
 - **Messages:**
   - User messages appear as bubbles.
