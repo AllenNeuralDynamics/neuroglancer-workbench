@@ -20,6 +20,7 @@ from neuroglancer_workbench.atlas.embed import LAYOUTS
 from neuroglancer_workbench.atlas.store import loads
 
 PLACEHOLDER = "/*__ATLAS_DATA__*/null"
+DATA_FILE = "atlas.json"
 LAYOUT_ORDER = ["all", "content", "metadata", "appearance", "scale"]
 LIST_FIELDS = ("injection_materials", "injection_targets", "genes", "extent_um")
 
@@ -80,8 +81,30 @@ def page_data(rows: list[dict[str, Any]], reducer: str) -> dict[str, Any]:
     }
 
 
+def render_page(data_json: str) -> str:
+    """Fill the atlas template with page data.
+
+    Parameters
+    ----------
+    data_json : str
+        ``page_data`` as JSON text.
+
+    Returns
+    -------
+    str
+        The page.
+    """
+    template = (
+        resources.files("neuroglancer_workbench.app").joinpath("atlas.html").read_text("utf-8")
+    )
+    return template.replace(PLACEHOLDER, data_json.replace("</", "<\\/"))  # no "</script>"
+
+
 def build_page(site: Path, rows: list[dict[str, Any]], reducer: str) -> Path:
-    """Write ``index.html`` with the atlas inlined.
+    """Write ``index.html`` with the atlas inlined, and the data alone as ``atlas.json``.
+
+    The workbench app renders the current template with ``atlas.json``, so template changes
+    don't need a rebuild there.
 
     Parameters
     ----------
@@ -97,14 +120,11 @@ def build_page(site: Path, rows: list[dict[str, Any]], reducer: str) -> Path:
     Path
         The page.
     """
-    template = (
-        resources.files("neuroglancer_workbench.app").joinpath("atlas.html").read_text("utf-8")
-    )
     data = json.dumps(page_data(rows, reducer), separators=(",", ":"), default=str)
-    data = data.replace("</", "<\\/")  # keep "</script>" out of the inline script
     site.mkdir(parents=True, exist_ok=True)
+    (site / DATA_FILE).write_text(data, encoding="utf-8")
     page = site / "index.html"
-    page.write_text(template.replace(PLACEHOLDER, data), encoding="utf-8")
+    page.write_text(render_page(data), encoding="utf-8")
     return page
 
 

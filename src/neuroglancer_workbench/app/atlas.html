@@ -198,22 +198,42 @@ function showTip(p, ev) {
   if (x + 290 > r.width) x -= 310; if (y + tip.offsetHeight > r.height) y = r.height - tip.offsetHeight - 4;
   tip.style.left = x + "px"; tip.style.top = Math.max(4, y) + "px";
 }
+// Inside the workbench app, views open in its live viewer instead of a new tab.
+const EMBEDDED = window.parent !== window;
+function openInApp(url, name) {
+  window.parent.postMessage({type: "ngw-open", url, name}, location.origin);
+}
 function select(p) {
   state.selected = p; draw();
   if (!p) return;
   const base = p.ng_url.split("#!")[0];
   const views = (p.views || []).map(v => {
     const url = v.url || `${base}#!${p.location}/${v.path}`;
-    return `<li><a href="${esc(url)}" target="_blank" rel="noopener">${esc(v.kind)}</a> <span class="meta">${esc(v.path)}</span></li>`;
+    return `<li><a class="view" data-url="${esc(url)}" href="${esc(url)}" target="_blank" rel="noopener">${esc(v.kind)}</a> ` +
+      `<span class="meta">${esc(v.path)}</span></li>`;
   }).join("");
+  const open = EMBEDDED
+    ? `<button id="openApp">Open in viewer</button><a class="meta" href="${esc(p.ng_url)}" target="_blank" rel="noopener">or in a new tab ↗</a>`
+    : `<a class="btn" href="${esc(p.ng_url)}" target="_blank" rel="noopener">Open in Neuroglancer</a>`;
   $("detail").innerHTML = `<div class="name" style="font-weight:600;word-break:break-all">${esc(p.name)}</div>` +
     (p.thumb ? `<img src="${esc(p.thumb)}" alt="" style="margin-top:8px">` : "") +
-    `<a class="btn" href="${esc(p.ng_url)}" target="_blank" rel="noopener">Open in Neuroglancer</a>` +
-    `<button id="copy">Copy link</button>` + rows(p) +
+    open + `<button id="copy">Copy link</button>` + rows(p) +
     `<h2>All views (${(p.views || []).length})</h2><ul class="views">${views}</ul>` +
     `<div class="meta">${esc(p.location || "")}</div>`;
   $("copy").onclick = () => navigator.clipboard.writeText(p.ng_url).then(() => $("copy").textContent = "Copied");
+  if (EMBEDDED) {
+    $("openApp").onclick = () => openInApp(p.ng_url, p.name);
+    for (const a of $("detail").querySelectorAll("a.view")) a.onclick = ev => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;  // new tab as usual
+      ev.preventDefault(); openInApp(a.dataset.url, p.name);
+    };
+  }
 }
+window.addEventListener("message", ev => {
+  if (ev.origin !== location.origin || !ev.data || ev.data.type !== "ngw-current") return;
+  const p = DATA.points.find(q => q.name === ev.data.name);
+  if (p && p !== state.selected) select(p);
+});
 
 let drag = null;
 canvas.onmousedown = ev => { drag = {x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y, moved: false}; };

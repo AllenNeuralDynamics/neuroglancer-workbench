@@ -1,0 +1,264 @@
+"""Tests for the workbench app server (live viewer + atlas tabs)."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from neuroglancer_workbench import cli
+from neuroglancer_workbench.app import server as app_server
+from neuroglancer_workbench.app.atlas_page import DATA_FILE, build_page
+from neuroglancer_workbench.app.server import AppServer
+from neuroglancer_workbench.cli import main
+from neuroglancer_workbench.workbench import WorkbenchError
+
+
+class FakeWorkbench:
+    """Stands in for the workbench: a viewer that may be missing and links that may fail."""
+
+    def __init__(self, viewer: bool = True) -> None:
+        """Start with no view.
+
+        Parameters
+        ----------
+        viewer : bool
+            Whether the live viewer is available.
+        """
+        self.viewer = viewer
+        self.opened: list[str] = []
+
+    def open_viewer(self) -> dict[str, Any]:
+        """Return the viewer address.
+
+        Returns
+        -------
+        dict
+            ``viewer_url``.
+
+        Raises
+        ------
+        WorkbenchError
+            Without a viewer.
+        """
+        if not self.viewer:
+            raise WorkbenchError("neuroglancer is not installed")
+        return {"viewer_url": "http://127.0.0.1:1/v/x/"}
+
+    def get_view(self) -> dict[str, Any]:
+        """Summarise the current view.
+
+        Returns
+        -------
+        dict
+            Summary.
+
+        Raises
+        ------
+        WorkbenchError
+            Before anything is opened.
+        """
+        if not self.opened:
+            raise WorkbenchError("there is no view yet")
+        return {"layers": [{"name": "a"}]}
+
+    def open_link(self, url: str) -> dict[str, Any]:
+        """Open a link.
+
+        Parameters
+        ----------
+        url : str
+            Link.
+
+        Returns
+        -------
+        dict
+            Summary and viewer address (or warning).
+
+        Raises
+        ------
+        WorkbenchError
+            For links containing "bad".
+        """
+        if "bad" in url:
+            raise WorkbenchError("can't read the state")
+        self.opened.append(url)
+        where = {"viewer_url": "v"} if self.viewer else {"viewer_warning": "no viewer"}
+        return {"summary": {"layers": []}, "pointer": None, **where}
+
+
+def call(app: AppServer, path: str, body: Any = None, raw: bytes | None = None) -> tuple[int, Any]:  # noqa: ANN401
+    """Request a path from a running app.
+
+    Parameters
+    ----------
+    app : AppServer
+        Running app.
+    path : str
+        Path (without the leading slash).
+    body : Any
+        JSON body for a POST.
+    raw : bytes or None
+        Raw POST body.
+
+    Returns
+    -------
+    tuple[int, Any]
+        Status and parsed JSON (or text for HTML).
+    """
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    request = urllib.request.Request(app.url + path, data=data)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            status, payload, kind = (
+                response.status,
+                response.read(),
+                response.headers["Content-Type"],
+            )
+    except urllib.error.HTTPError as err:
+        status, payload, kind = err.code, err.read(), err.headers["Content-Type"]
+    if "json" in kind:
+        return status, json.loads(payload)
+    return status, payload.decode("utf-8") if kind.startswith("text/") else payload
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Path:
+    """Build a one-point atlas site.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Temporary folder.
+
+    Returns
+    -------
+    Path
+        Site folder.
+    """
+    rows = [{"name": "A", "views": "[]", "ng_url": "https://ng/#!s3://b/a.json", "x_all": 0.5,
+             "y_all": 0.5}]  # fmt: skip
+    folder = tmp_path / "site"
+    build_page(folder, rows, "pca")
+    (folder / "thumbs").mkdir()
+    (folder / "thumbs" / "a.png").write_bytes(b"\x89PNG")
+    (tmp_path / "secret.txt").write_text("no")
+    return folder
+
+
+def test_app_routes(site: Path) -> None:
+    """Shell, status, atlas page and files, opening links, and errors."""
+    workbench = FakeWorkbench()
+    app = AppServer(workbench, site).start()
+    try:
+        status, page = call(app, "")
+        assert status == 200 and "Neuroglancer workbench" in page
+        status, info = call(app, "api/status")
+        assert info == {"atlas": True, "current": None, "view": None,
+                        "viewer_url": "http://127.0.0.1:1/v/x/"}  # fmt: skip
+        status, atlas = call(app, "atlas/")
+        assert status == 200 and "const EMBEDDED" in atlas and '"name":"A"' in atlas
+        assert call(app, "atlas/index.html")[1] == atlas  # rendered once, then cached
+        assert call(app, "atlas/thumbs/a.png")[0] == 200
+        assert call(app, "atlas/../secret.txt")[0] == 404
+        assert call(app, "atlas/%2e%2e/secret.txt")[0] == 404
+        assert call(app, "nowhere")[0] == 404
+        status, out = call(app, "api/open", {"url": "https://ng/#!x", "name": "A"})
+        assert status == 200 and out == {"viewer_url": "v", "summary": {"layers": []}}
+        assert call(app, "api/status")[1]["current"] == {"name": "A", "url": "https://ng/#!x"}
+        assert call(app, "api/status")[1]["view"] == {"layers": [{"name": "a"}]}
+        status, out = call(app, "api/open", {"url": "bad"})
+        assert status == 422 and "can't read" in out["error"]
+        assert call(app, "api/open", raw=b"not json")[0] == 400
+        assert call(app, "api/open", raw=b"")[0] == 400  # no url
+        assert call(app, "api/open", {"url": 3})[0] == 400
+        assert call(app, "api/other", {})[0] == 404
+    finally:
+        app.close()
+
+
+def test_app_limits_and_fallbacks(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Large bodies are refused; a site without atlas.json serves its page; no viewer, no atlas."""
+    monkeypatch.setattr(app_server, "MAX_BODY", 10)
+    (site / DATA_FILE).unlink()
+    app = AppServer(FakeWorkbench(viewer=False), site).start()
+    try:
+        assert call(app, "api/open", {"url": "https://long/#!x"})[0] == 413
+        assert "const EMBEDDED" in call(app, "atlas/index.html")[1]
+        info = call(app, "api/status")[1]
+        assert info["viewer_error"] == "neuroglancer is not installed"
+        monkeypatch.setattr(app_server, "MAX_BODY", 10_000)
+        assert call(app, "api/open", {"url": "x"})[1]["viewer_warning"] == "no viewer"
+    finally:
+        app.close()
+    empty = AppServer(FakeWorkbench(), None)
+    assert not empty.has_atlas()
+    empty.close()
+
+
+def test_serve_forever(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``serve_forever`` opens the browser and closes the socket when serving ends."""
+    opened: list[str] = []
+    monkeypatch.setattr(app_server.webbrowser, "open", opened.append)
+    app = AppServer(FakeWorkbench(), site)
+    monkeypatch.setattr(app.httpd, "serve_forever", lambda: None)
+    app.serve_forever(open_browser=True)
+    assert opened == [app.url]
+
+
+def test_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """``ngw app`` serves until stopped; ``ngw mcp --app`` serves the app beside MCP."""
+    served: list[tuple] = []
+
+    class App:
+        """Stands in for AppServer."""
+
+        url = "http://127.0.0.1:9/"
+
+        def __init__(self, workbench: Any, site: Path, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+            """Record the arguments."""
+            served.append((site, *args, *kwargs.values()))
+
+        def serve_forever(self, open_browser: bool = False) -> None:
+            """Return at once."""
+            served.append(("forever", open_browser))
+
+        def start(self) -> App:
+            """Pretend to start.
+
+            Returns
+            -------
+            App
+                This app.
+            """
+            served.append("start")
+            return self
+
+        def close(self) -> None:
+            """Pretend to stop."""
+            served.append("close")
+
+    monkeypatch.setattr(app_server, "AppServer", App)
+    monkeypatch.setenv("NGW_CACHE_DIR", str(tmp_path))
+    assert main(["app", "--port", "0", "--open"]) == 0
+    assert served[0] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
+    assert served[1] == ("forever", True) and "workbench app:" in capsys.readouterr().out
+
+    import neuroglancer_workbench.server as mcp_server
+
+    monkeypatch.setattr(mcp_server, "serve", lambda workbench, transport: served.append(transport))
+    served.clear()
+    assert main(["mcp", "--app", "--atlas", str(tmp_path / "a")]) == 0
+    assert served == [(tmp_path / "a" / "site", 8771), "start", "stdio", "close"]
+    assert "workbench app:" in capsys.readouterr().err
+    served.clear()
+    assert main(["mcp"]) == 0 and served == ["stdio"]
+    monkeypatch.setenv("NGW_LINK_STORE", "not-a-store")
+    assert main(["app"]) == 1
+    assert cli._atlas_site("x") == Path("x") / "site"

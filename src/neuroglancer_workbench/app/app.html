@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neuroglancer workbench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #d8dde3; --dim: #8a94a0; --accent: #5aa9e6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: 40px 1fr; }
+  header { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel);
+    border-bottom: 1px solid var(--line); min-width: 0; }
+  header h1 { font-size: 14px; margin: 0 14px 0 0; white-space: nowrap; }
+  .tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 10px 12px;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  .tab.on { color: var(--text); border-bottom-color: var(--accent); }
+  .tab:disabled { opacity: .4; cursor: default; }
+  #now { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #now b { color: var(--text); font-weight: 600; }
+  #now a { color: var(--accent); margin-left: 8px; }
+  main { position: relative; min-height: 0; }
+  .pane { position: absolute; inset: 0; display: none; }
+  .pane.on { display: block; }
+  iframe { border: 0; width: 100%; height: 100%; background: #000; }
+  .empty { padding: 40px; color: var(--dim); max-width: 640px; }
+  .empty code { color: var(--text); }
+  #toast { position: fixed; right: 14px; bottom: 14px; background: #3a1d22; border: 1px solid #7a3340; color: #f3d6db;
+    padding: 10px 12px; border-radius: 6px; max-width: 420px; display: none; z-index: 5; }
+  #busy { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 6px; display: none; z-index: 5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Neuroglancer workbench</h1>
+  <button class="tab" data-tab="viewer">Viewer</button>
+  <button class="tab" data-tab="atlas">Atlas</button>
+  <div id="now"></div>
+</header>
+<main>
+  <section class="pane" id="pane-viewer"><div class="empty" id="viewerEmpty">Starting the live viewer…</div></section>
+  <section class="pane" id="pane-atlas"></section>
+</main>
+<div id="busy">Opening…</div>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+let status = null, viewerFrame = null, atlasFrame = null;
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+function toast(text) { const t = $("toast"); t.innerHTML = text; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 8000); }
+
+function show(tab) {
+  if (tab === "atlas" && status && !status.atlas) tab = "viewer";
+  for (const b of document.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === "pane-" + tab);
+  if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
+  if (tab === "atlas") ensureAtlas();
+}
+for (const b of document.querySelectorAll(".tab")) b.onclick = () => show(b.dataset.tab);
+
+function ensureViewer() {
+  if (viewerFrame || !status) return;
+  if (!status.viewer_url) {
+    $("viewerEmpty").innerHTML = `The live viewer isn't available: ${esc(status.viewer_error || "unknown error")}.<br><br>` +
+      `Install it with <code>uv sync --extra live</code>. Atlas links still open in a new tab.`;
+    return;
+  }
+  viewerFrame = document.createElement("iframe");
+  viewerFrame.src = status.viewer_url; viewerFrame.title = "Neuroglancer";
+  $("pane-viewer").replaceChildren(viewerFrame);
+}
+function ensureAtlas() {
+  if (atlasFrame || !status) return;
+  if (!status.atlas) {
+    $("pane-atlas").innerHTML = `<div class="empty">No atlas yet. Build it with <code>uv run ngw atlas build</code>, then reload.</div>`;
+    return;
+  }
+  atlasFrame = document.createElement("iframe");
+  atlasFrame.src = "atlas/index.html"; atlasFrame.title = "Atlas";
+  $("pane-atlas").replaceChildren(atlasFrame);
+}
+
+function renderNow() {
+  if (!status) return;
+  const cur = status.current, view = status.view;
+  const layers = view ? `${view.layers.length} layer${view.layers.length === 1 ? "" : "s"}` : "no view yet";
+  const name = cur && cur.name ? `<b>${esc(cur.name)}</b> · ` : "";
+  const link = cur && cur.url ? `<a href="${esc(cur.url)}" target="_blank" rel="noopener">open in new tab ↗</a>` : "";
+  $("now").innerHTML = name + layers + link;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/status");
+    status = await r.json();
+  } catch (e) { return; }
+  ensureViewer(); renderNow();
+  if (document.querySelector("#pane-atlas.on")) ensureAtlas();
+}
+
+async function openLink(url, name) {
+  $("busy").style.display = "block";
+  try {
+    const r = await fetch("api/open", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({url, name})});
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error || r.statusText);
+    if (out.viewer_warning || !status.viewer_url) {
+      toast(`${esc(out.viewer_warning || "No live viewer")}. <a style="color:#fff" href="${esc(url)}" target="_blank" rel="noopener">Open in a new tab ↗</a>`);
+      window.open(url, "_blank", "noopener");
+    } else {
+      show("viewer");
+    }
+    await refresh();
+    if (atlasFrame) atlasFrame.contentWindow.postMessage({type: "ngw-current", name}, location.origin);
+  } catch (e) {
+    toast(`Couldn't open ${esc(name || "the link")}: ${esc(e.message)}`);
+  } finally { $("busy").style.display = "none"; }
+}
+
+window.addEventListener("message", ev => {
+  if (ev.origin !== location.origin || !ev.data || typeof ev.data !== "object") return;
+  if (ev.data.type === "ngw-open" && typeof ev.data.url === "string") openLink(ev.data.url, ev.data.name);
+});
+
+refresh().then(() => show((location.hash || "#atlas").slice(1)));
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
