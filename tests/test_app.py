@@ -129,6 +129,38 @@ class FakeWorkbench:
         self.current_state()
         return {"url": "https://ng/#!{}", "short": False, "warnings": ["long"]}
 
+    def project_cards(self) -> list[dict[str, Any]]:
+        """List project cards.
+
+        Returns
+        -------
+        list[dict]
+            One card.
+        """
+        return [{"id": "p", "name": "P"}]
+
+    def project_sources(self, project: str) -> list[dict[str, str]]:
+        """Return a project's files.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+
+        Returns
+        -------
+        list[dict]
+            One file.
+
+        Raises
+        ------
+        WorkbenchError
+            For unknown projects.
+        """
+        if project != "p":
+            raise WorkbenchError(f"unknown project '{project}'")
+        return [{"title": "project.yaml", "text": "id: p"}]
+
 
 def call(app: AppServer, path: str, body: Any = None, raw: bytes | None = None) -> tuple[int, Any]:  # noqa: ANN401
     """Request a path from a running app.
@@ -216,6 +248,10 @@ def test_app_routes(site: Path) -> None:
         assert call(app, "api/open", raw=b"")[0] == 400  # no url
         assert call(app, "api/open", {"url": 3})[0] == 400
         assert call(app, "api/other", {})[0] == 404
+        assert call(app, "api/projects") == (200, [{"id": "p", "name": "P"}])
+        assert call(app, "api/projects/p/sources")[1][0]["text"] == "id: p"
+        status, out = call(app, "api/projects/q/sources")
+        assert status == 404 and "unknown project" in out["error"]
     finally:
         app.close()
 

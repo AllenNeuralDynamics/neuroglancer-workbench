@@ -8,6 +8,13 @@ description: >
   The HCR data model and recipes come from the aind.hcr kit; types, gene counts and ophys
   matches come from the project's public HCR release.
 owners: ["@mattjdavis"]
+authors: ["@mattjdavis"]    # wrote and reviewed the recipes; shown on the app's Projects card
+prompts:
+  - Show the inhibitory cell types of mouse 839909 over the 405 channel
+  - Show Sst_Calb2 cells with at least 20 Calb2 spots, coloured by Calb2
+  - Which HCR cells have a high or medium ophys match? Colour them by cell type
+  - Show only the Pvalb cells in R2
+  - Open the passport of cell 5869 across R1 and R2
 aind:
   project_names: [OpenScope]
   subjects: ["839909"]

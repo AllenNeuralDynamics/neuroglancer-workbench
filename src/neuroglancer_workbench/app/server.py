@@ -15,6 +15,8 @@ Routes:
   (also a bare ``s3://`` state pointer or the state JSON).
 - ``GET /api/export``: a link to the current view (short when ``NGW_LINK_STORE`` is set), its
   length and the state JSON, for copying or downloading.
+- ``GET /api/projects``: a card per project pack (recipes, example calls and prompts, authors).
+- ``GET /api/projects/<id>/sources``: the pack's files and what the assistant is told about it.
 - ``GET /api/chat``: transcript, usage and settings of the chat.
 - ``POST /api/chat/send`` ``{"message": …, "context": {…}}``: run a chat turn; the reply
   streams back as server-sent events (see :mod:`neuroglancer_workbench.app.chat`).
@@ -361,6 +363,14 @@ def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
                 self._html(page.read_bytes())
             elif path == "/api/status":
                 self._json(app.status())
+            elif path == "/api/projects":
+                self._json(app.workbench.project_cards())
+            elif path.startswith("/api/projects/") and path.endswith("/sources"):
+                project = unquote(path[len("/api/projects/") : -len("/sources")])
+                try:
+                    self._json(app.workbench.project_sources(project))
+                except WorkbenchError as err:
+                    self._json({"error": str(err)}, HTTPStatus.NOT_FOUND)
             elif path == "/api/export":
                 try:
                     self._json(app.export())

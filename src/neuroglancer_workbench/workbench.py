@@ -29,7 +29,7 @@ from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
 from neuroglancer_workbench.engine.state import PANEL_PIXELS
 from neuroglancer_workbench.engine.zarr import extent_um
-from neuroglancer_workbench.packs import Pack, PackValidationError, discover_packs, load_pack
+from neuroglancer_workbench.packs import Pack, PackValidationError, cards, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
 from neuroglancer_workbench.review.session import default_review_dir
 from neuroglancer_workbench.review.tools import ReviewTools, has_review_layer
@@ -168,6 +168,38 @@ class Workbench(ReviewTools, ViewTools):
                 "recipes": len(pack.recipes),
             })
         return out
+
+    def project_cards(self) -> list[dict[str, Any]]:
+        """Summarise every valid pack for the app's Projects tab.
+
+        Returns
+        -------
+        list[dict]
+            One card per pack (see :func:`neuroglancer_workbench.packs.cards.card`); invalid
+            packs give ``{"id", "error"}``.
+        """
+        out = []
+        for root in discover_packs(self.packs_dir):
+            try:
+                out.append(cards.card(self.pack(root.name)))
+            except WorkbenchError as err:
+                out.append({"id": root.name, "error": str(err)})
+        return out
+
+    def project_sources(self, project: str) -> list[dict[str, str]]:
+        """Return a pack's files and what the assistant is told about it, for reading in full.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+
+        Returns
+        -------
+        list[dict]
+            See :func:`neuroglancer_workbench.packs.cards.sources`.
+        """
+        return cards.sources(self.pack(project), self.describe_project(project))
 
     def describe_project(self, project: str) -> dict[str, Any]:
         """Describe what a project holds and which recipes it offers.
