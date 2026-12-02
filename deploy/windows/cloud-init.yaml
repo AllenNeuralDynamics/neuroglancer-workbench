@@ -2,8 +2,12 @@
 # Windows VM (Cloudbase-Init): installs the neuroglancer-workbench app as a Windows service that starts on boot.
 # Users open http://<vm>:8771 (app) and the live viewer is served on :8772. See docs/deployment.md.
 #
-# No secrets go in this file. After the first boot, edit C:\secrets\ngw.env (ANTHROPIC_API_KEY, GITHUB_TOKEN)
-# and run `Restart-Service NgwApp`. Until GITHUB_TOKEN is set the service waits and retries.
+# No secrets go in this file. After the first boot, give the VM read access to the two internal repos, either:
+#   - deploy keys (recommended): run C:\ngw\new_deploy_keys.ps1 as Administrator and add each printed public key to
+#     its repo (Settings > Deploy keys, read-only), or
+#   - a token: GITHUB_TOKEN in C:\secrets\ngw.env.
+# Optionally set ANTHROPIC_API_KEY there too, then run `Restart-Service NgwApp`. Until access works the service
+# waits and retries.
 
 timezone: "Pacific Standard Time"
 
@@ -12,7 +16,7 @@ write_files:
   - path: C:\secrets\ngw.env
     content: |
       # One KEY=VALUE per line; lines starting with # are ignored. Restart-Service NgwApp after editing.
-      # Read access (Contents: read) to AllenNeuralDynamics/neuroglancer-workbench and -packs (both internal).
+      # Only without deploy keys: a token with read access to AllenNeuralDynamics/neuroglancer-workbench and -packs.
       GITHUB_TOKEN=
       # Anthropic key for the chat. Without it the app runs with the chat disabled.
       ANTHROPIC_API_KEY=
@@ -35,20 +39,39 @@ write_files:
         $k, $v = $line -split '=', 2
         if ($k -and $v -and $v.Trim()) { [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }
       }
-      if (-not $env:GITHUB_TOKEN) { Log "GITHUB_TOKEN not set in C:\secrets\ngw.env; retrying in 60 s"; Start-Sleep 60; exit 1 }
-
-      # Clone or update with the token in a header only, so it is never written to .git/config.
-      $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GITHUB_TOKEN)"))
-      $auth = "http.https://github.com/.extraheader=AUTHORIZATION: basic $b64"
+      # Repo access: a deploy key per repo (C:\secrets\ssh\<repo>), else GITHUB_TOKEN passed as a header only, so it
+      # is never written to .git/config. GitHub's host key is pinned rather than trusted on first use.
+      $keys = "C:/secrets/ssh"
+      if (Test-Path $keys) {
+        "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" |
+          Set-Content -Encoding ascii "$keys/known_hosts"
+      }
+      $auth = $null
+      if ($env:GITHUB_TOKEN) {
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GITHUB_TOKEN)"))
+        $auth = "http.https://github.com/.extraheader=AUTHORIZATION: basic $b64"
+      }
       foreach ($repo in @(@("neuroglancer-workbench", "dev"), @("neuroglancer-workbench-packs", "main"))) {
         $name, $branch = $repo
         $dir = "$root\$name"
-        if (Test-Path "$dir\.git") {
-          Log "updating $name"; git -C $dir -c $auth fetch -q origin $branch; git -C $dir reset -q --hard "origin/$branch"
+        if (Test-Path "$keys/$name") {
+          $url = "git@github.com:AllenNeuralDynamics/$name.git"; $cfg = @()
+          $env:GIT_SSH_COMMAND = "ssh -i $keys/$name -o IdentitiesOnly=yes -o BatchMode=yes " +
+            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$keys/known_hosts"
+        } elseif ($auth) {
+          $url = "https://github.com/AllenNeuralDynamics/$name"; $cfg = @("-c", $auth)
         } else {
-          Log "cloning $name"; git -c $auth clone -q -b $branch "https://github.com/AllenNeuralDynamics/$name" $dir
+          Log "no deploy key ($keys/$name) or GITHUB_TOKEN for $name; retrying in 60 s"; Start-Sleep 60; exit 1
+        }
+        if (Test-Path "$dir\.git") {
+          Log "updating $name"; git -C $dir remote set-url origin $url
+          git -C $dir @cfg fetch -q origin $branch
+          if (-not $LASTEXITCODE) { git -C $dir reset -q --hard "origin/$branch" }
+        } else {
+          Log "cloning $name"; git @cfg clone -q -b $branch $url $dir
         }
         if ($LASTEXITCODE) { throw "git failed for $name" }
+        Remove-Item Env:GIT_SSH_COMMAND -ErrorAction SilentlyContinue
       }
 
       Set-Location "$root\neuroglancer-workbench"
@@ -68,7 +91,28 @@ write_files:
         --packs "$root\neuroglancer-workbench-packs\projects" --atlas $atlas --env-file C:\secrets\ngw.env
       exit $LASTEXITCODE
 
-  # 3) One-time installer, run by runcmd below. Safe to rerun.
+  # 3) Deploy keys: run once as Administrator; prints the public keys to add to each repo (read-only).
+  - path: C:\ngw\new_deploy_keys.ps1
+    content: |
+      $ErrorActionPreference = "Stop"
+      $keys = "C:\secrets\ssh"
+      $keygen = "C:\Program Files\Git\usr\bin\ssh-keygen.exe"
+      New-Item -ItemType Directory -Force $keys | Out-Null
+      foreach ($name in "neuroglancer-workbench", "neuroglancer-workbench-packs") {
+        $key = "$keys\$name"
+        if (-not (Test-Path $key)) {
+          # Empty passphrase: the service reads the key unattended. '""' is how Windows PowerShell passes "".
+          & $keygen -q -t ed25519 -N '""' -C "ngw-vm $env:COMPUTERNAME $name" -f $key
+          if ($LASTEXITCODE) { throw "ssh-keygen failed for $name" }
+        }
+        Write-Output ""
+        Write-Output "Add to https://github.com/AllenNeuralDynamics/$name/settings/keys (leave write access off):"
+        Get-Content "$key.pub"
+      }
+      Write-Output ""
+      Write-Output "Then run: Restart-Service NgwApp"
+
+  # 4) One-time installer, run by runcmd below. Safe to rerun.
   - path: C:\ngw\install.ps1
     content: |
       $ErrorActionPreference = "Stop"
