@@ -19,9 +19,9 @@ import numcodecs
 import numpy as np
 import pytest
 
-from neuroglancer_workbench.app import atlas_page
 from neuroglancer_workbench.atlas import catalog, embed, features, links, store, thumbs
 from neuroglancer_workbench.atlas import cli as atlas_cli
+from neuroglancer_workbench.atlas import page as atlas_page
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.engine import docdb, nifti, zarr
 from neuroglancer_workbench.engine.sources import SourceError
@@ -1171,7 +1171,7 @@ def test_cli(
         def server_close(self) -> None:
             """Nothing to close."""
 
-    monkeypatch.setattr(atlas_page, "serve", lambda site, port, open_browser: Server())
+    monkeypatch.setattr(atlas_cli, "serve", lambda site, port, open_browser: Server())
     assert main(["atlas", "serve", "--out", out]) == 0
     monkeypatch.setattr(docdb, "_post", lambda u, b: b"oops")
     assert main(["atlas", "index", "--out", out]) == 1

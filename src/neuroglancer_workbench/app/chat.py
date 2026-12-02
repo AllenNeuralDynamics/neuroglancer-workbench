@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from neuroglancer_workbench.evals.models import ALIASES, PRICES
+from neuroglancer_workbench.llm import ALIASES, PRICES
 from neuroglancer_workbench.server import build_server, instructions
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError
 

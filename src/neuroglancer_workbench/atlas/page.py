@@ -16,8 +16,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from neuroglancer_workbench.atlas.embed import LAYOUTS, SCALE_AXES
-from neuroglancer_workbench.atlas.store import loads
+from .embed import LAYOUTS, SCALE_AXES
+from .store import loads
 
 PLACEHOLDER = "/*__ATLAS_DATA__*/null"
 REMOTE = "/*__ATLAS_REMOTE__*/null"
@@ -101,7 +101,7 @@ def render_page(data_json: str, remote: str | None = None) -> str:
         The page.
     """
     template = (
-        resources.files("neuroglancer_workbench.app").joinpath("atlas.html").read_text("utf-8")
+        resources.files("neuroglancer_workbench.atlas").joinpath("page.html").read_text("utf-8")
     )
     page = template.replace(PLACEHOLDER, data_json.replace("</", "<\\/"))  # no "</script>"
     if remote:

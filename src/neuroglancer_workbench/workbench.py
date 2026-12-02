@@ -13,7 +13,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from neuroglancer_workbench.atlas.links import layer_url
 from neuroglancer_workbench.atlas.query import AtlasIndex, brief, find_assets
 from neuroglancer_workbench.engine import (
     EngineError,
@@ -27,7 +26,7 @@ from neuroglancer_workbench.engine.context import RenderContext
 from neuroglancer_workbench.engine.discovery import discover
 from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
-from neuroglancer_workbench.engine.state import PANEL_PIXELS
+from neuroglancer_workbench.engine.state import PANEL_PIXELS, layer_url
 from neuroglancer_workbench.engine.zarr import extent_um
 from neuroglancer_workbench.packs import Pack, PackValidationError, cards, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
