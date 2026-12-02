@@ -208,7 +208,8 @@ open it.
 | **Assistant** | Not available. Prompts are copied instead, to paste into the local app (`uv run ngw app`) |
 
 Without a server, the page answers its own `api/` calls in the browser (`installStaticApi` in `app.html`). Edits made
-in the viewer stay in Neuroglancer's own URL, because the page can't read a cross-origin viewer.
+in the viewer stay in Neuroglancer's own URL, because the page can't read a cross-origin viewer. Options for chat
+outside the local app (in the browser, or a shared server for the org) are in [deployment.md](deployment.md).
 
 ## Known limits
 
