@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ from mcp import Client
 from neuroglancer_workbench import cli, server
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.engine import DirSource
+from neuroglancer_workbench.packs import cards
 from neuroglancer_workbench.server import build_server
 from neuroglancer_workbench.viewers import S3LinkStore, ViewerError
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError, default_packs_dir
@@ -211,6 +213,45 @@ def test_projects(wb: Workbench, tmp_path: Path) -> None:
         in catalog
     )
     assert "- broken: invalid (" in server.instructions(Workbench(tmp_path, MemorySource({})))
+
+
+def test_project_cards(wb: Workbench, tmp_path: Path) -> None:
+    """Cards summarise each pack with calls, prompts and authors; sources hold every file."""
+    cards_ = {c["id"]: c for c in wb.project_cards()}
+    p3 = cards_["p3"]
+    assert p3["authors"] == [{"handle": "@mattjdavis", "url": "https://github.com/mattjdavis"}]
+    assert p3["kits"] == ["aind.hcr"] and p3["subjects"] == ["839909"] and p3["prompts"]
+    assert [r["id"] for r in p3["recipes"][:2]] == ["cell_types", "type_query"]  # own recipes first
+    assert p3["recipes"][0]["calls"][0] == 'run_recipe("p3", "cell_types", {"mouse": "839909"})'
+    assert p3["recipes"][2]["origin"] == "aind.hcr" and "typed_cells" in p3["uses"]["tables"]
+    assert p3["recipes"][0]["params"]["round"] == {
+        "type": "str",
+        "required": False,
+        "default": "R1",
+    }
+    sources = wb.project_sources("p3")
+    assert sources[0]["group"] == "assistant" and json.loads(sources[0]["text"])["id"] == "p3"
+    paths = {s["path"] for s in sources}
+    expected = {
+        "projects/p3/project.yaml",
+        "projects/p3/CONTEXT.md",
+        "kits/aind_hcr/kit.yaml",
+        "projects/p3/recipes/type_query.yaml",
+        "kits/aind_hcr/recipes/cell.yaml",
+    }
+    assert expected <= paths
+    pack = wb.pack("p3")
+    assert cards._source(pack, "recipes", "nope") is None
+    ghost = dataclasses.replace(
+        pack, presets={**pack.presets, "ghost": pack.presets["p3.cell_types"]}
+    )
+    assert "ghost" not in {s["title"] for s in cards.sources(ghost, {})}
+    bare = dataclasses.replace(pack, project=pack.project.model_copy(update={"authors": []}))
+    assert cards.card(bare)["authors"][0]["handle"] == "@mattjdavis"  # falls back to the owners
+    files = minimal_files()
+    files["recipes/view.yaml"]["id"] = "other"
+    write_files(tmp_path / "broken", files)
+    assert "must match" in Workbench(tmp_path, MemorySource({})).project_cards()[0]["error"]
 
 
 def test_describe_dataset(wb: Workbench) -> None:

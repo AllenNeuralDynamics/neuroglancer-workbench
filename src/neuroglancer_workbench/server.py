@@ -408,7 +408,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
 
     @server.tool()
     def similar_datasets(name: str, k: int = 5, layout: str = "all") -> dict[str, Any]:
-        """Datasets nearest to one on the atlas map (layout: all, content, metadata, appearance)."""
+        """Datasets nearest to one on the atlas map (layout: all, metadata, appearance, scale)."""
         return run(workbench.similar_datasets, name, k, layout)
 
     @server.tool()

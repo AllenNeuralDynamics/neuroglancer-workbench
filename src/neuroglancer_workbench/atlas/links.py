@@ -266,8 +266,8 @@ def layer_url(source: Any) -> str | None:  # noqa: ANN401
         return None
     for prefix in ("zarr://", "zarr2://", "zarr3://", "n5://", "precomputed://", "nifti://"):
         if source.startswith(prefix):
-            return source[len(prefix) :]
-    return source
+            return source[len(prefix) :].rstrip("/")
+    return source.rstrip("/")
 
 
 def summarize_state(state: dict[str, Any]) -> dict[str, Any]:

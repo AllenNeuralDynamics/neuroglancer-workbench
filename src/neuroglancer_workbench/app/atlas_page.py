@@ -16,12 +16,12 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from neuroglancer_workbench.atlas.embed import LAYOUTS
+from neuroglancer_workbench.atlas.embed import LAYOUTS, SCALE_AXES
 from neuroglancer_workbench.atlas.store import loads
 
 PLACEHOLDER = "/*__ATLAS_DATA__*/null"
 DATA_FILE = "atlas.json"
-LAYOUT_ORDER = ["all", "content", "metadata", "appearance", "scale"]
+LAYOUT_ORDER = ["all", "metadata", "appearance", "scale"]
 LIST_FIELDS = ("injection_materials", "injection_targets", "genes", "extent_um")
 
 
@@ -56,7 +56,8 @@ def page_data(rows: list[dict[str, Any]], reducer: str) -> dict[str, Any]:
     Returns
     -------
     dict
-        ``generated``, ``reducer``, ``layouts`` and ``points`` (each with ``xy`` per layout).
+        ``generated``, ``reducer``, ``layouts``, ``axes`` (log10 ranges of the scale layout) and
+        ``points`` (each with ``xy`` per layout).
     """
     layouts = [name for name in LAYOUT_ORDER if name in LAYOUTS or name == "scale"]
     points = []
@@ -77,6 +78,7 @@ def page_data(rows: list[dict[str, Any]], reducer: str) -> dict[str, Any]:
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "reducer": reducer,
         "layouts": layouts,
+        "axes": {"scale": SCALE_AXES},
         "points": points,
     }
 

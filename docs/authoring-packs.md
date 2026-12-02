@@ -43,6 +43,8 @@ Then open a PR and ask a project scientist to review it.
 |---|---|
 | `schema_version` | `"0.1"` |
 | `id`, `name`, `description`, `owners` | Identity; `id` is a lowercase slug and the directory name |
+| `authors` | GitHub handles of whoever wrote and reviewed the recipes; shown as *Recipe author* on the pack's card in the app's **Projects** tab (the owners when empty) |
+| `prompts` | Example requests to the app's assistant that use the recipes; shown on the card, where a click puts one in the chat |
 | `variables` | Names templates may use besides discovery fields (e.g. `round`, `wavelength`) |
 | `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
 | `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog`, `aind_docdb` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`). `aind_docdb` options: `fields` maps each record field to `{pattern, number_by, label}` (a regex over the subject's DocDB asset names, `{key}` = subject; with `number_by` a named group, matches are numbered in order, e.g. `label: "R{n}"`; the name that sorts last, i.e. the newest processing, wins), `pin` (field → name, or field → {label: name}; also covers assets DocDB doesn't index) and `filter` (an extra DocDB filter, combined with the subject). A dotted field name (`derived_assets.hcr_release`) sets a nested key |

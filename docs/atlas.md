@@ -98,16 +98,55 @@ none has a saved Neuroglancer view):
 
 ## Layouts
 
-Each layout standardises its blocks (missing values take the column mean) and weights each block by
-`1/sqrt(width)`, then reduces to 2D with UMAP (`[atlas]` extra) or PCA.
+Categorical fields are one-hot groups kept as 0/1 and weighted per group. Any two different values of a group are
+then the same distance apart, however rare they are; values held by fewer than 15 datasets share an "other" column.
+Numeric blocks (B, D) are standardised (missing values take the column mean) and weighted by `1/sqrt(width)`.
+Layouts reduce to 2D with UMAP (`[atlas]` extra) or PCA.
 
-| Layout | Blocks |
-|---|---|
-| all | A + B + C + D |
-| content | A + B + C |
-| metadata | A |
-| appearance | D (datasets with thumbnails only) |
-| scale | Not a projection: x = log voxel size, y = log imaged volume |
+Datasets with identical rows are reduced once and then packed in a small disc around their shared point. This is
+common in metadata: 5,768 datasets have only 423 distinct metadata rows.
+
+| Layout | Blocks (weight) | UMAP |
+|---|---|---|
+| all | family (0.5), metadata, scale, appearance | 100 neighbours, min_dist 0.3 |
+| metadata | family (1.5), project, labelled class, driver line, injection targets (0.7) | 100 neighbours, min_dist 0.5 |
+| appearance | D (datasets with thumbnails only) | 15 neighbours, min_dist 0.15 |
+| scale | Not a projection: x = log voxel size, y = log imaged volume | – |
+
+In `scale`, datasets sharing a voxel size (to 0.01 in log10) spread in x by acquisition date, oldest left. Each band
+is `0.02·sqrt(n)` log units wide, up to 0.3: big groups become visible bands, single datasets stay put. The axes are
+fixed (`embed.SCALE_AXES`: voxel 1 nm – 300 µm, volume 10³ – 10¹⁴ µm³), so the plot reads as the synapse → whole
+brain continuum and keeps its meaning as families are added. The page draws decade ticks, x bands for what a voxel
+resolves (synapses, cells and spots, cell bodies, regions) and y bands for the scale tiers (cell, circuit, region,
+whole brain, as volumes of cubes with the tier's side).
+
+**PLACE (checked 2026-12-01).** PLACE is 408 HCR-named assets from 20 mice (`HCR_<mouse>[-s<slice>-ls<n>|-r<n>]_…`),
+so the `hcr` family already holds them.
+- **Views:** 66 have a fused `fused_ng.json`, at 0.23 µm in xy and 0.9 µm in z. The newer ones read
+  `image_tile_fusing/fused_rhapso/` and older ones `fusion/ch_*`. 180 have only tile QC views (no fused data on S3),
+  and 87 hold only metadata.
+- **Saved views:** they have no camera position; opened through the workbench they are centred and fit.
+- **Metadata gaps:**
+  - The expansion factor isn't recorded, so the atlas hardcodes 16× (`embed.EXPANSION`). Voxel sizes and extents
+    are divided by it at embed time (6–15 nm voxels in tissue), which puts PLACE in the synapse band. Changing the
+    factor needs only `ngw atlas embed`.
+  - Protein targets are placeholders (`gene_0`…).
+  - Saved PLACE states end store URLs with `/`; the atlas strips it, since otherwise `…zarr//.zattrs` returns 404
+    and the extent is lost.
+
+**How these were chosen (2026-12-01).** The scores are, for each dataset, the share of its 15 nearest map
+neighbours that have the same project, labelled class or driver line.
+
+- **Metadata before:** rare categories blown up by standardisation, age as a continuous column, and UMAP over
+  thousands of exact duplicates. That scattered it into 116 tiny islands with no global structure.
+- **Metadata now:** it forms territories per labelled class, with project sub-clusters inside them.
+- **Content dropped:**
+  - The CCF fingerprint barely structures the map. Its neighbours share a project 35% of the time, against 22% by
+    chance; nearly every brain has the same dominant division.
+  - Filling missing fingerprints and gene panels with the mean split SmartSPIM in two.
+  - Block C is still computed and shown on the page, just not used in layouts.
+- **all:** with family down-weighted it is one connected map. Neighbours share a project 82% of the time (76%
+  before) and a labelled class 94% (73% before).
 
 ## Page
 
