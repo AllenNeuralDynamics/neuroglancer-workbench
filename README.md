@@ -210,7 +210,11 @@ uv sync --extra app                          # live viewer, MCP and the Anthropi
 uv run ngw app --open                        # http://127.0.0.1:8771/
 uv run ngw app --env-file ../.env --key-env ANTHROPIC_API_KEY_NGWB_DEV   # key from a .env file
 uv run ngw mcp --app                         # MCP server plus the app, sharing one viewer with the agent
+uv run ngw app --export _site                # static site (Atlas, Projects, public viewer) for GitHub Pages
 ```
+
+A static build (no chat; links open in the public viewer) is published to GitHub Pages on pushes to `dev` and `main`;
+see [Static site](docs/app.md#static-site-github-pages).
 
 **The assistant** is Claude (haiku by default) driving the same MCP tools coding agents use, in-process:
 - **Datasets:** `find_datasets` / `similar_datasets` / `open_dataset` over the link atlas; `find_assets` over DocDB

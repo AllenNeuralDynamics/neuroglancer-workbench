@@ -365,3 +365,18 @@ def test_cli(
     assert main(["app"]) == 1
     assert main(["mcp"]) == 1
     assert cli._atlas_dir("x") == Path("x")
+
+
+def test_static_export(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """``ngw app --export`` writes the static shell, a remote atlas page and the projects."""
+    out = tmp_path / "site"
+    assert main(["app", "--export", str(out), "--atlas-url", "https://b.example/atlas"]) == 0
+    assert "2 projects" in capsys.readouterr().out
+    shell = (out / "index.html").read_text("utf-8")
+    assert '"atlas_url": "https://b.example/atlas"' in shell and "/*__NGW_STATIC__*/" not in shell
+    atlas = (out / "atlas" / "index.html").read_text("utf-8")
+    assert 'const REMOTE = "https://b.example/atlas/"' in atlas and "let DATA = null" in atlas
+    cards = json.loads((out / "projects.json").read_text("utf-8"))
+    assert [c["id"] for c in cards] == ["hcr_ctl", "p3"]
+    assert json.loads((out / "projects" / "p3.json").read_text("utf-8"))[0]["group"] == "assistant"
+    assert (out / ".nojekyll").exists()

@@ -194,6 +194,22 @@ The checks spent about $0.20 of API credit in total.
 - Live model runs need the owner's agreement first.
 - Haiku is the default for development; sonnet only for small comparisons.
 
+## Static site (GitHub Pages)
+
+`ngw app --export DIR` writes the app as a static site, and `.github/workflows/pages.yml` publishes it to GitHub
+Pages on pushes to `dev` or `main` (or by hand). The org's Pages are private: only AllenNeuralDynamics members can
+open it.
+
+| Part | On the static site |
+|---|---|
+| **Atlas** | Loads `atlas.json` and thumbnails at runtime from the atlas published by the `hcr-neuroglancer-views` capsule (`--atlas-url`, default `https://aind-scratch-data.s3.amazonaws.com/neuroglancer-workbench/atlas/`), so a new atlas shows without redeploying |
+| **Projects** | Cards and source files baked from the packs at build time |
+| **Viewer and Link** | Links (pasted, loaded from `.json`, or picked in the atlas) open in the public Neuroglancer viewer in the Viewer tab; *Copy link* / *Download .json* give the view as opened |
+| **Assistant** | Not available. Prompts are copied instead, to paste into the local app (`uv run ngw app`) |
+
+Without a server, the page answers its own `api/` calls in the browser (`installStaticApi` in `app.html`). Edits made
+in the viewer stay in Neuroglancer's own URL, because the page can't read a cross-origin viewer.
+
 ## Known limits
 
 - **Screenshots** need a browser showing the viewer: the app's Viewer tab, or `ngw shot` for headless checks.

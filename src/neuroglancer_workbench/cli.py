@@ -422,6 +422,15 @@ def _app(args: argparse.Namespace) -> int:
     int
         0 after the server stops, 1 if the link store setting is invalid.
     """
+    if args.export:
+        from neuroglancer_workbench.app import static  # noqa: PLC0415
+
+        packs = Path(args.packs) if args.packs else None
+        done = static.export(
+            Path(args.export), Workbench(packs), args.atlas_url or static.ATLAS_URL
+        )
+        print(f"static app: {args.export} ({done['projects']} projects)")
+        return 0
     from neuroglancer_workbench.app.server import AppServer  # noqa: PLC0415
 
     try:
@@ -929,6 +938,12 @@ def build_parser() -> argparse.ArgumentParser:
     app.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
     app.add_argument("--port", type=int, default=8771, help="port (0: any free port)")
     app.add_argument("--open", action="store_true", help="open the app in a browser")
+    app.add_argument(
+        "--export",
+        metavar="DIR",
+        help="write the app as a static site (GitHub Pages) to DIR instead of serving it",
+    )
+    app.add_argument("--atlas-url", help="published atlas the static site reads (default: scratch)")
     _key_args(app)
     app.set_defaults(func=_app)
 
