@@ -12,6 +12,13 @@ description: >
   round's cell-by-gene table.
 
 owners: ["@mattjdavis"]
+authors: ["@mattjdavis"]    # wrote and reviewed the recipes; shown on the app's Projects card
+prompts:
+  - Show round R2 of mouse 800792 with the Hpse and Tac channels
+  - Take me to cell 4 in R2 and show its passport across rounds
+  - Show cells with at least 20 Slc17a7 spots, coloured by class
+  - Colour the R1 cells by ROI-classifier class and show only the merged ones
+  - Start a review of R2 for Hpse
 
 aind:
   project_names: [Learning mFISH-V1omFISH]   # DocDB data_description.project_name (some 800792 records have none)

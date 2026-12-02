@@ -116,6 +116,64 @@
     border-radius: 6px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
   #linkIn:focus { outline: none; border-color: var(--accent); }
   #toast.ok { background: #1d3a26; border-color: #33704a; color: #d6f3de; }
+
+  /* projects */
+  #pane-projects { overflow-y: auto; padding: 18px 22px; }
+  #pane-projects.on { display: block; }
+  .proj-intro { color: var(--dim); max-width: 900px; margin: 0 0 14px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 16px; margin: 0 0 2px; }
+  .card .pid { color: var(--dim); font: 12px ui-monospace, Consolas, monospace; }
+  .card .desc { color: #b9c1ca; margin: 8px 0; }
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px; }
+  .tag { border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: 11px; color: var(--dim); background: var(--bg); }
+  .tag b { color: var(--text); font-weight: 600; }
+  .tag.author { border-color: #3d6a8f; color: #cfe3f5; text-decoration: none; }
+  .tag.author:hover { border-color: var(--accent); }
+  .card h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 14px 0 6px; }
+  .uses { margin: 0; padding-left: 18px; color: #b9c1ca; }
+  .uses code, .rcp code, .pmeta code { background: var(--bg); padding: 1px 4px; border-radius: 3px; color: var(--text); }
+  .rcp { border: 1px solid var(--line); border-radius: 7px; margin: 0 0 6px; background: var(--panel2); }
+  .rcp > summary { cursor: pointer; padding: 6px 9px; list-style: none; display: flex; gap: 7px; align-items: baseline; }
+  .rcp > summary::-webkit-details-marker { display: none; }
+  .rcp > summary::before { content: "▸"; color: var(--dim); }
+  .rcp[open] > summary::before { content: "▾"; }
+  .rcp .rid { font: 600 12px ui-monospace, Consolas, monospace; }
+  .rcp .rd { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .rcp[open] .rd { display: none; }
+  .badge { font-size: 10px; border-radius: 4px; padding: 0 5px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .badge.own { border-color: #5a7f3a; color: #b8dc95; }
+  .badge.draft { border-color: #8a6d2f; color: #e8cf8f; }
+  .rcp .body { padding: 2px 10px 10px 24px; }
+  .rcp .full { color: #b9c1ca; margin: 0 0 6px; }
+  .callrow { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
+  .callrow pre { flex: 1; margin: 0; background: #0b0d10; border-radius: 5px; padding: 6px 8px; white-space: pre-wrap;
+    word-break: break-word; font: 11.5px ui-monospace, Consolas, monospace; }
+  .mini { background: none; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); cursor: pointer; font-size: 11px; padding: 2px 6px; }
+  .mini:hover { color: var(--text); border-color: var(--accent); }
+  .pmeta { color: var(--dim); font-size: 11.5px; }
+  .prompt { display: block; width: 100%; text-align: left; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 9px; margin: 0 0 5px; color: var(--text); cursor: pointer; }
+  .prompt:hover { border-color: var(--accent); }
+  .prompt::before { content: "💬 "; }
+  .card .foot2 { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+  #srcModal { position: fixed; inset: 0; background: #000a; z-index: 20; display: none; }
+  #srcModal.on { display: flex; }
+  #srcBox { margin: 4vh auto; width: min(1200px, 94vw); height: 90vh; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+  #srcHead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #srcHead h2 { font-size: 15px; margin: 0; margin-right: auto; }
+  #srcMain { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
+  #srcNav { overflow-y: auto; border-right: 1px solid var(--line); padding: 6px 0; }
+  #srcNav .grp { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 8px 12px 3px; }
+  #srcNav button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 4px 12px 4px 18px;
+    color: var(--text); cursor: pointer; font: 12px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #srcNav button.on, #srcNav button:hover { background: var(--panel2); color: var(--accent); }
+  #srcView { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+  #srcPath { padding: 6px 12px; color: var(--dim); font: 12px ui-monospace, Consolas, monospace; border-bottom: 1px solid var(--line);
+    display: flex; gap: 8px; align-items: center; }
+  #srcText { margin: 0; overflow: auto; padding: 10px 14px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; background: #0b0d10; }
 </style>
 </head>
 <body>
@@ -123,6 +181,7 @@
   <h1>Neuroglancer workbench</h1>
   <button class="tab" data-tab="viewer">Viewer</button>
   <button class="tab" data-tab="atlas">Atlas</button>
+  <button class="tab" data-tab="projects">Projects</button>
   <div id="now"></div>
   <button class="hbtn" id="linkBtn" title="Open your own Neuroglancer link, or copy and export this view">Link</button>
   <button class="hbtn on" id="chatToggle" title="Show or hide the chat (Ctrl+/)">Chat</button>
@@ -143,6 +202,7 @@
   <main>
     <section class="pane" id="pane-viewer"><div class="empty" id="viewerEmpty">Starting the live viewer…</div></section>
     <section class="pane" id="pane-atlas"></section>
+    <section class="pane" id="pane-projects"><div class="empty">Loading projects…</div></section>
   </main>
   <div id="grip" title="Drag to resize"></div>
   <aside id="chat">
@@ -176,6 +236,16 @@
 </div>
 <div id="busy">Opening…</div>
 <div id="toast"></div>
+<div id="srcModal" role="dialog" aria-modal="true">
+  <div id="srcBox">
+    <div id="srcHead"><h2 id="srcTitle">Recipe and context</h2>
+      <span class="small">Everything the project is built from, and what the assistant is told</span>
+      <button class="btn ghost" id="srcClose">Close (Esc)</button></div>
+    <div id="srcMain"><nav id="srcNav"></nav>
+      <div id="srcView"><div id="srcPath"><span id="srcPathText"></span><button class="mini" id="srcCopy">Copy</button></div>
+        <pre id="srcText"></pre></div></div>
+  </div>
+</div>
 <script>
 const $ = id => document.getElementById(id);
 let status = null, viewerFrame = null, atlasFrame = null, selected = null;
@@ -209,6 +279,7 @@ function show(tab) {
   for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === "pane-" + tab);
   if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
   if (tab === "atlas") ensureAtlas();
+  if (tab === "projects") ensureProjects();
 }
 for (const b of document.querySelectorAll(".tab")) b.onclick = () => show(b.dataset.tab);
 function ensureViewer() {
@@ -341,6 +412,90 @@ $("linkTab").onclick = async () => {
   try { window.open((await exported()).url, "_blank", "noopener"); }
   catch (e) { toast(`Couldn't open the view: ${esc(e.message)}`); }
 };
+
+/* ---------- projects: recipe cards and their full context ---------- */
+let projects = null, sources = null;
+async function ensureProjects() {
+  if (projects) return;
+  try {
+    const r = await fetch("api/projects");
+    projects = await r.json();
+    if (!r.ok) throw new Error(projects.error || r.statusText);
+  } catch (e) { projects = null; $("pane-projects").innerHTML = `<div class="empty">Couldn't load projects: ${esc(e.message)}</div>`; return; }
+  renderProjects();
+}
+function tagList(label, values) { return (values || []).map(v => `<span class="tag">${label ? label + " " : ""}<b>${esc(v)}</b></span>`).join(""); }
+function recipeHtml(card, r) {
+  const params = Object.entries(r.params).map(([k, p]) => `<code>${esc(k)}${p.required ? "" : "?"}</code>`).join(" ");
+  const calls = r.calls.map(c => `<div class="callrow"><pre>${esc(c)}</pre><button class="mini" data-copy="${esc(c)}">Copy</button></div>`).join("");
+  const badge = r.origin === "pack" ? `<span class="badge own">project</span>` : `<span class="badge">${esc(r.origin)}</span>`;
+  const status = r.status !== "ready" ? `<span class="badge draft">${esc(r.status)}</span>` : "";
+  return `<details class="rcp"><summary><span class="rid">${esc(r.id)}</span>${badge}${status}<span class="rd">${esc(r.description)}</span></summary>
+    <div class="body"><p class="full">${esc(r.description)}</p>
+    <div class="pmeta">Parameters: ${params || "none"}</div>
+    ${calls ? `<div class="pmeta" style="margin-top:6px">Example call${r.calls.length > 1 ? "s" : ""}:</div>${calls}` : `<div class="pmeta" style="margin-top:6px">No example on this project yet.</div>`}</div></details>`;
+}
+function renderProjects() {
+  const cards = projects.map(c => {
+    if (c.error) return `<article class="card"><h2>${esc(c.id)}</h2><div class="err">${esc(c.error)}</div></article>`;
+    const authors = c.authors.map(a => `<a class="tag author" href="${esc(a.url)}" target="_blank" rel="noopener" title="Wrote and reviewed these recipes">Recipe author <b>${esc(a.handle)}</b></a>`).join("");
+    const tables = Object.entries(c.uses.tables).map(([k, d]) => `<li><code>${esc(k)}</code>${d ? " " + esc(d.length > 150 ? d.slice(0, 147) + "…" : d) : ""}</li>`).join("");
+    const own = c.recipes.filter(r => r.origin === "pack").length;
+    return `<article class="card" data-id="${esc(c.id)}">
+      <h2>${esc(c.name)}</h2><div class="pid">${esc(c.id)} · one dataset per ${esc(c.dataset_key)}</div>
+      <div class="tags">${authors}${tagList("kit", c.kits)}${tagList(c.dataset_key, c.subjects)}${tagList("", c.modalities)}${tagList("DocDB", c.aind_projects)}</div>
+      <p class="desc">${esc(c.description)}</p>
+      <h3>What the recipes use</h3>
+      <ul class="uses">${tables}<li>Entities: ${c.uses.entities.map(e => `<code>${esc(e)}</code>`).join(" ") || "none"} · ${c.uses.presets.length} display presets</li></ul>
+      <h3>Recipes · ${c.recipes.length} (${own} project-specific)</h3>
+      ${c.recipes.map(r => recipeHtml(c, r)).join("")}
+      <h3>Try asking the assistant</h3>
+      ${(c.prompts || []).map(p => `<button class="prompt" data-prompt="${esc(p)}">${esc(p)}</button>`).join("") || `<div class="pmeta">No example prompts yet.</div>`}
+      <div class="foot2"><span class="pmeta">Owners: ${esc((c.owners || []).join(", ") || "–")}</span>
+        <button class="btn ghost" data-sources="${esc(c.id)}">View full recipe and context</button></div>
+    </article>`;
+  }).join("");
+  $("pane-projects").innerHTML = `<p class="proj-intro">Projects with recipes built for their data. Expand a recipe for its parameters and example calls; click a prompt to ask the assistant.</p><div class="cards">${cards}</div>`;
+}
+$("pane-projects").addEventListener("click", async ev => {
+  const t = ev.target.closest("[data-copy], [data-prompt], [data-sources]");
+  if (!t) return;
+  if (t.dataset.copy !== undefined) {
+    try { await navigator.clipboard.writeText(t.dataset.copy); toast("Copied", true); } catch (e) { toast(esc(e.message)); }
+  } else if (t.dataset.prompt !== undefined) {
+    setChat(true); $("input").value = t.dataset.prompt; $("input").dispatchEvent(new Event("input")); $("input").focus();
+  } else openSources(t.dataset.sources);
+});
+async function openSources(id) {
+  try {
+    const r = await fetch(`api/projects/${encodeURIComponent(id)}/sources`);
+    sources = await r.json();
+    if (!r.ok) throw new Error(sources.error || r.statusText);
+  } catch (e) { toast(`Couldn't load ${esc(id)}: ${esc(e.message)}`); return; }
+  const names = {assistant: "Assistant", pack: "Project", recipes: "Recipes", presets: "Display presets", kit: "Kit"};
+  let html = "", last = null;
+  sources.forEach((s, i) => {
+    if (s.group !== last) { html += `<div class="grp">${esc(names[s.group] || s.group)}</div>`; last = s.group; }
+    html += `<button data-i="${i}" title="${esc(s.path)}">${esc(s.title)}</button>`;
+  });
+  $("srcNav").innerHTML = html;
+  $("srcTitle").textContent = `${(projects || []).find(p => p.id === id)?.name || id}: recipe and context`;
+  showSource(0); $("srcModal").classList.add("on");
+}
+function showSource(i) {
+  const s = sources[i];
+  for (const b of $("srcNav").querySelectorAll("button")) b.classList.toggle("on", b.dataset.i == i);
+  $("srcPathText").textContent = s.path; $("srcText").textContent = s.text; $("srcText").scrollTop = 0;
+}
+$("srcNav").onclick = ev => { const b = ev.target.closest("button[data-i]"); if (b) showSource(+b.dataset.i); };
+$("srcCopy").onclick = async () => {
+  const on = $("srcNav").querySelector("button.on");
+  if (on) { await navigator.clipboard.writeText(sources[+on.dataset.i].text); toast("Copied", true); }
+};
+function closeSources() { $("srcModal").classList.remove("on"); }
+$("srcClose").onclick = closeSources;
+$("srcModal").onclick = ev => { if (ev.target === $("srcModal")) closeSources(); };
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && $("srcModal").classList.contains("on")) closeSources(); });
 
 /* ---------- layout: chat toggle and resize ---------- */
 function setChat(on) {
