@@ -63,7 +63,9 @@
   <aside id="detail"><div class="meta">Click a point to see its views.</div></aside>
 </div>
 <script>
-const DATA = /*__ATLAS_DATA__*/null;
+let DATA = /*__ATLAS_DATA__*/null;
+// Static builds (GitHub Pages) load the data and thumbnails from where the atlas is published.
+const REMOTE = /*__ATLAS_REMOTE__*/null;
 const PALETTE = ["#4e79a7","#f28e2b","#e15759","#76b7b2","#59a14f","#edc948","#b07aa1","#ff9da7","#9c755f",
   "#bab0ac","#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#17becf","#bcbd22","#7f7f7f"];
 const OTHER = "#555b63";
@@ -76,7 +78,7 @@ const LAYOUT_HELP = {
   scale: "Fixed log axes from synapses to whole brains. x: voxel size (spread by acquisition date within a size), y: imaged volume."};
 const $ = id => document.getElementById(id);
 const canvas = $("plot"), ctx = canvas.getContext("2d"), tip = $("tip");
-const state = {layout: DATA.layouts.includes("all") ? "all" : DATA.layouts[0], colorBy: "project_name",
+const state = {layout: null, colorBy: "project_name",
   hidden: new Set(), query: "", selected: null, view: {x: 0, y: 0, k: 1}, colors: {}};
 let visible = [];
 
@@ -90,6 +92,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&l
 function catOf(p) { const v = p[state.colorBy]; return v === null || v === undefined || v === "" ? "(none)" : String(v); }
 
 function setup() {
+  state.layout = DATA.layouts.includes("all") ? "all" : DATA.layouts[0];
   for (const name of DATA.layouts) $("layout").add(new Option(name, name));
   for (const [k, v] of Object.entries(COLOR_FIELDS)) $("colorBy").add(new Option(v, k));
   $("layout").value = state.layout; $("colorBy").value = state.colorBy;
@@ -281,7 +284,7 @@ function select(p) {
   }
 }
 window.addEventListener("message", ev => {
-  if (ev.origin !== location.origin || !ev.data || ev.data.type !== "ngw-current") return;
+  if (ev.origin !== location.origin || !ev.data || ev.data.type !== "ngw-current" || !DATA) return;
   const p = DATA.points.find(q => q.name === ev.data.name);
   if (p && p !== state.selected) select(p);
 });
@@ -308,7 +311,17 @@ canvas.onwheel = ev => {
   const mx = ev.clientX - r.left - r.width / 2, my = ev.clientY - r.top - r.height / 2;
   state.view.x = mx - (mx - state.view.x) * f; state.view.y = my - (my - state.view.y) * f; state.view.k *= f; draw();
 };
-setup();
+async function loadRemote() {
+  $("summary").textContent = "Loading the atlas…";
+  try {
+    const r = await fetch(REMOTE + "atlas.json");
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    DATA = await r.json();
+  } catch (e) { $("summary").textContent = `Couldn't load ${REMOTE}atlas.json: ${e.message}`; return; }
+  for (const p of DATA.points) if (p.thumb && !/^https?:/.test(p.thumb)) p.thumb = REMOTE + p.thumb;
+  setup();
+}
+if (DATA) setup(); else if (REMOTE) loadRemote();
 </script>
 </body>
 </html>

@@ -248,6 +248,10 @@
 </div>
 <script>
 const $ = id => document.getElementById(id);
+// Static build (GitHub Pages, `ngw app --export`): {viewer, atlas_url}. There is no server, so the page's api/
+// calls are answered in the browser: links open in the public viewer, projects come from projects.json.
+const STATIC = /*__NGW_STATIC__*/null;
+if (STATIC) installStaticApi();
 let status = null, viewerFrame = null, atlasFrame = null, selected = null;
 let chat = {transcript: [], turns: [], totals: {}, settings: {}, busy: false};
 let running = null;  // {entry, el, controller}
@@ -463,6 +467,11 @@ $("pane-projects").addEventListener("click", async ev => {
   if (t.dataset.copy !== undefined) {
     try { await navigator.clipboard.writeText(t.dataset.copy); toast("Copied", true); } catch (e) { toast(esc(e.message)); }
   } else if (t.dataset.prompt !== undefined) {
+    if (STATIC) {
+      try { await navigator.clipboard.writeText(t.dataset.prompt); } catch (e) { /* still explain */ }
+      toast("Prompt copied. The assistant runs in the local app: <code>uv run ngw app</code>", true);
+      return;
+    }
     setChat(true); $("input").value = t.dataset.prompt; $("input").dispatchEvent(new Event("input")); $("input").focus();
   } else openSources(t.dataset.sources);
 });
@@ -759,8 +768,70 @@ async function send() {
   renderLog(); renderStats(); refresh(); input.focus();
 }
 
+/* ---------- static build: answer api/ calls in the browser ---------- */
+function installStaticApi() {
+  const S = {link: null, current: null, view: null};
+  const viewerBase = STATIC.viewer.split("#")[0];
+  const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json"}});
+  const httpUrl = u => u.startsWith("s3://") ? `https://${u.slice(5).replace("/", ".s3.amazonaws.com/")}`
+    : u.startsWith("gs://") ? `https://storage.googleapis.com/${u.slice(5)}` : u;
+  function asLink(text) {
+    const t = text.trim();
+    if (t.startsWith("{")) return viewerBase + "#!" + encodeURIComponent(JSON.stringify(JSON.parse(t)));
+    if (/^(s3|gs):\/\//.test(t) || (/^https?:\/\//.test(t) && !t.includes("#") && t.endsWith(".json"))) return viewerBase + "#!" + t;
+    return t;
+  }
+  async function stateOf(link) {
+    const rest = link.split("#!")[1] || "";
+    const text = decodeURIComponent(rest);
+    if (text.startsWith("{")) return JSON.parse(text);
+    const r = await fetch(httpUrl(text));
+    if (!r.ok) throw new Error(`can't read the state at ${text} (${r.status})`);
+    return r.json();
+  }
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (!url.startsWith("api/")) return realFetch(input, init);
+    const body = init.body ? JSON.parse(init.body) : {};
+    const path = url.split("?")[0];
+    try {
+      if (path === "api/status") return json({atlas: true, viewer_url: S.link || viewerBase, current: S.current, view: S.view});
+      if (path === "api/open") {
+        let link;
+        try { link = asLink(body.url || ""); } catch (e) { return json({error: `that isn't valid state JSON: ${e.message}`}, 422); }
+        const state = await stateOf(link);
+        S.link = link; S.current = {name: body.name || null, url: link}; S.view = {layers: state.layers || []};
+        if (viewerFrame) viewerFrame.src = link;
+        return json({viewer_url: link, summary: S.view});
+      }
+      if (path === "api/export") {
+        if (!S.link) return json({error: "there is no view yet; open a link first"}, 422);
+        return json({url: S.link, short: !S.link.includes("#!%7B"), chars: S.link.length, name: S.current.name || "view",
+          state: await stateOf(S.link),
+          warnings: ["Changes made in the viewer aren't included here; use Neuroglancer's own link for those"]});
+      }
+      if (path === "api/projects") return realFetch("projects.json");
+      const m = path.match(/^api\/projects\/([^/]+)\/sources$/);
+      if (m) return realFetch(`projects/${m[1]}.json`);
+      return json({error: "the assistant needs the local app: uv run ngw app"}, 404);
+    } catch (e) { return json({error: e.message}, 422); }
+  };
+}
+function startStatic() {
+  setChat(false);
+  $("chatToggle").title = "The assistant runs in the local app: uv run ngw app";
+  $("chatToggle").onclick = () => toast("The assistant needs the local app: <code>uv run ngw app</code> (see the repo README).");
+  $("chatToggle").classList.remove("on");
+}
+
 /* ---------- start ---------- */
 async function start() {
+  if (STATIC) {
+    startStatic();
+    await refresh(); show((location.hash || "#atlas").slice(1));
+    return;
+  }
   const w = localStorage.getItem("ngw-chat-w"); if (w) document.documentElement.style.setProperty("--chat-w", w);
   if (localStorage.getItem("ngw-chat") === "0") setChat(false);
   await refresh(); show((location.hash || "#atlas").slice(1));

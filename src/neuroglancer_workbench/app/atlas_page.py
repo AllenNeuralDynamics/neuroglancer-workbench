@@ -20,6 +20,7 @@ from neuroglancer_workbench.atlas.embed import LAYOUTS, SCALE_AXES
 from neuroglancer_workbench.atlas.store import loads
 
 PLACEHOLDER = "/*__ATLAS_DATA__*/null"
+REMOTE = "/*__ATLAS_REMOTE__*/null"
 DATA_FILE = "atlas.json"
 LAYOUT_ORDER = ["all", "metadata", "appearance", "scale"]
 LIST_FIELDS = ("injection_materials", "injection_targets", "genes", "extent_um")
@@ -83,13 +84,16 @@ def page_data(rows: list[dict[str, Any]], reducer: str) -> dict[str, Any]:
     }
 
 
-def render_page(data_json: str) -> str:
-    """Fill the atlas template with page data.
+def render_page(data_json: str, remote: str | None = None) -> str:
+    """Fill the atlas template with page data, or point it at published data.
 
     Parameters
     ----------
     data_json : str
-        ``page_data`` as JSON text.
+        ``page_data`` as JSON text (``null`` with ``remote``).
+    remote : str or None
+        Base URL of a published atlas (``…/atlas/``); the page loads ``atlas.json`` and the
+        thumbnails from there instead of inlining them.
 
     Returns
     -------
@@ -99,7 +103,10 @@ def render_page(data_json: str) -> str:
     template = (
         resources.files("neuroglancer_workbench.app").joinpath("atlas.html").read_text("utf-8")
     )
-    return template.replace(PLACEHOLDER, data_json.replace("</", "<\\/"))  # no "</script>"
+    page = template.replace(PLACEHOLDER, data_json.replace("</", "<\\/"))  # no "</script>"
+    if remote:
+        page = page.replace(REMOTE, json.dumps(remote.rstrip("/") + "/"))
+    return page
 
 
 def build_page(site: Path, rows: list[dict[str, Any]], reducer: str) -> Path:
