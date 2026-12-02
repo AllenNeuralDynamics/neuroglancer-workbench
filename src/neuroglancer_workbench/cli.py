@@ -380,7 +380,8 @@ def _session(args: argparse.Namespace) -> Workbench:
     Parameters
     ----------
     args : argparse.Namespace
-        Arguments with ``packs`` and ``atlas``.
+        Arguments with ``packs`` and ``atlas``; ``bind`` and ``viewer_port`` (``app``) place the
+        live viewer, so other machines can reach it when the app serves on ``0.0.0.0``.
 
     Returns
     -------
@@ -388,7 +389,10 @@ def _session(args: argparse.Namespace) -> Workbench:
         The session; raises ``LinkError`` for a bad link store setting.
     """
     packs = Path(args.packs) if args.packs else None
-    return Workbench(packs, atlas_dir=_atlas_dir(args.atlas))
+    bind, port = getattr(args, "bind", DEFAULT_BIND), getattr(args, "viewer_port", 0)
+    return Workbench(
+        packs, atlas_dir=_atlas_dir(args.atlas), viewer_factory=lambda: LiveViewer(bind, port)
+    )
 
 
 def _chat(args: argparse.Namespace, workbench: Workbench) -> Any:  # noqa: ANN401
@@ -935,8 +939,16 @@ def build_parser() -> argparse.ArgumentParser:
     app = groups.add_parser("app", help="serve the workbench app: live viewer and atlas tabs")
     app.add_argument("--packs", help=DIR_HELP)
     app.add_argument("--atlas", help="atlas folder (default: <cache>/ngw-atlas)")
-    app.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
+    app.add_argument(
+        "--bind", default=DEFAULT_BIND, help="address to serve on (0.0.0.0 for remote users)"
+    )
     app.add_argument("--port", type=int, default=8771, help="port (0: any free port)")
+    app.add_argument(
+        "--viewer-port",
+        type=int,
+        default=0,
+        help="live Neuroglancer viewer port (0: any free port)",
+    )
     app.add_argument("--open", action="store_true", help="open the app in a browser")
     app.add_argument(
         "--export",
