@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import pytest
 
@@ -222,6 +222,8 @@ def test_live_viewer_show_undo_and_changes(live: LiveViewer, passport: dict[str,
     assert live.state == passport
     assert live.undo() is False
     assert live.url.startswith("http://127.0.0.1:")
+    proxied = LiveViewer(viewer=live._viewer, public_url="http://vm:8080/")
+    assert proxied.url == "http://vm:8080" + urlsplit(live.url).path
 
 
 def test_change_callbacks_may_change_the_view(live: LiveViewer) -> None:

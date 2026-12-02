@@ -1,0 +1,215 @@
+#cloud-config
+# Rocky Linux 9 VM: the neuroglancer-workbench app as a systemd service behind nginx on port 8080, the one port the
+# org VPN lets through to these VMs (22 and 8080 only). Modelled on the neuroglancer-chat VM. See docs/deployment.md.
+#
+#   browser -> nginx :8080 -> app  127.0.0.1:8771  (page, API, chat, atlas)
+#                          -> live Neuroglancer viewer 127.0.0.1:8772  (/v/, /events/, /action/, ...)
+#
+# No secrets go in this file. After the first boot:
+#   1. sudo /opt/ngw/new_deploy_keys.sh, then add each printed key to its repo (Settings > Deploy keys, read-only).
+#      (Or put GITHUB_TOKEN in /etc/ngw/ngw.env instead.)
+#   2. Optional: ANTHROPIC_API_KEY in /etc/ngw/ngw.env (or users paste their key in the app's chat settings).
+#   3. sudo systemctl restart ngw-app; open http://<VM_IP>:8080
+# Until the repos can be read, the service fails and retries every minute (journalctl -u ngw-app).
+
+package_update: true
+package_upgrade: true
+package_reboot_if_required: true
+
+packages:
+  - git
+  - curl
+  - vim
+  - nginx
+  - policycoreutils-python-utils
+
+growpart:
+  mode: auto
+  devices: ['/']
+
+timezone: US/Pacific
+
+output:
+  all: '| tee -a /var/log/cloud-init-output.log'
+
+write_files:
+  # Secrets, read by systemd as root and passed to the service. Edit with: sudo vi /etc/ngw/ngw.env
+  - path: /etc/ngw/ngw.env
+    owner: root:root
+    permissions: '0600'
+    content: |
+      # Only without deploy keys: a token with read access to AllenNeuralDynamics/neuroglancer-workbench and -packs.
+      GITHUB_TOKEN=
+      # Team key for the chat. Leave empty to have users paste their own in the chat settings.
+      ANTHROPIC_API_KEY=
+      # Optional: where "share link" saves states (needs AWS credentials that can write there).
+      # NGW_LINK_STORE=s3://aind-scratch-data/neuroglancer-workbench/links
+      # AWS_ACCESS_KEY_ID=
+      # AWS_SECRET_ACCESS_KEY=
+      # AWS_DEFAULT_REGION=us-west-2
+
+  # Clone or update both repos, install, and sync the atlas. Runs as ngw before every start (and nightly).
+  - path: /opt/ngw/update.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -uo pipefail
+      root=/opt/ngw
+      log() { echo "[$(date '+%F %T')] $*"; }
+      export UV_PYTHON_INSTALL_DIR=$root/python UV_CACHE_DIR=$root/.cache/uv
+      # GitHub's published host key, pinned instead of trusting the first connection.
+      mkdir -p "$root/.ssh" && chmod 700 "$root/.ssh"
+      echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+        > "$root/.ssh/known_hosts"
+
+      for spec in neuroglancer-workbench:dev neuroglancer-workbench-packs:main; do
+        name=${spec%%:*}; branch=${spec##*:}; dir=$root/$name; key=$root/.ssh/$name; cfg=()
+        if [ -f "$key" ]; then
+          url=git@github.com:AllenNeuralDynamics/$name.git
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$root/.ssh/known_hosts"
+        elif [ -n "${GITHUB_TOKEN:-}" ]; then
+          # The token goes in a header only, so it is never written to .git/config.
+          url=https://github.com/AllenNeuralDynamics/$name
+          cfg=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+        else
+          url=
+        fi
+        if [ -d "$dir/.git" ]; then
+          log "updating $name"
+          if [ -n "$url" ] && git -C "$dir" remote set-url origin "$url" && git -C "$dir" "${cfg[@]}" fetch -q origin "$branch"; then
+            git -C "$dir" reset -q --hard "origin/$branch"
+          else
+            log "could not update $name; using the copy on disk"
+          fi
+        elif [ -n "$url" ]; then
+          log "cloning $name"
+          git "${cfg[@]}" clone -q -b "$branch" "$url" "$dir" || { log "clone failed for $name"; exit 1; }
+        else
+          log "no deploy key ($key) or GITHUB_TOKEN to clone $name; run sudo $root/new_deploy_keys.sh"; exit 1
+        fi
+        unset GIT_SSH_COMMAND
+      done
+
+      cd "$root/neuroglancer-workbench" || exit 1
+      log "installing"
+      /usr/local/bin/uv sync -q --no-dev --extra app --extra s3 || exit 1
+
+      # The atlas behind the Atlas tab, published to scratch by the hcr-neuroglancer-views capsule.
+      atlas=$root/cache/ngw-atlas; s3=s3://aind-scratch-data/neuroglancer-workbench/atlas
+      log "syncing atlas"
+      aws() { /usr/local/bin/uvx -q --from awscli aws "$@"; }
+      aws s3 sync --no-sign-request --only-show-errors "$s3" "$atlas/site" --exclude "data/*" &&
+        aws s3 sync --no-sign-request --only-show-errors "$s3/data" "$atlas" ||
+        log "atlas sync failed; serving the last copy"
+      log "ready"
+
+  # Deploy keys: run once with sudo; prints the public keys to add to each repo (read-only).
+  - path: /opt/ngw/new_deploy_keys.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      dir=/opt/ngw/.ssh
+      sudo -u ngw mkdir -p "$dir" && chmod 700 "$dir"
+      for name in neuroglancer-workbench neuroglancer-workbench-packs; do
+        [ -f "$dir/$name" ] || sudo -u ngw ssh-keygen -q -t ed25519 -N "" -C "ngw-vm $(hostname) $name" -f "$dir/$name"
+        echo
+        echo "Add to https://github.com/AllenNeuralDynamics/$name/settings/keys (leave write access off):"
+        cat "$dir/$name.pub"
+      done
+      echo
+      echo "Then: sudo systemctl restart ngw-app"
+
+  - path: /etc/systemd/system/ngw-app.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Neuroglancer workbench app
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=ngw
+      Group=ngw
+      WorkingDirectory=/opt/ngw/neuroglancer-workbench
+      EnvironmentFile=/etc/ngw/ngw.env
+      EnvironmentFile=-/etc/ngw/public.env
+      Environment=NGW_CACHE_DIR=/opt/ngw/cache UV_PYTHON_INSTALL_DIR=/opt/ngw/python UV_CACHE_DIR=/opt/ngw/.cache/uv
+      # The first start clones, installs and downloads the atlas (about 400 MB).
+      ExecStartPre=/opt/ngw/update.sh
+      TimeoutStartSec=45min
+      ExecStart=/usr/local/bin/uv run --no-sync ngw app --bind 127.0.0.1 --port 8771 --viewer-port 8772 \
+        --packs /opt/ngw/neuroglancer-workbench-packs/projects --atlas /opt/ngw/cache/ngw-atlas
+      Restart=always
+      RestartSec=60
+
+      [Install]
+      WantedBy=multi-user.target
+
+  # Nightly restart: pulls the latest workbench, packs and atlas.
+  - path: /etc/systemd/system/ngw-update.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Restart the workbench app to pull updates
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/systemctl restart ngw-app
+
+  - path: /etc/systemd/system/ngw-update.timer
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Nightly workbench update
+
+      [Timer]
+      OnCalendar=*-*-* 04:00:00
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+  # One port for everything: the app, and the live viewer's own paths (Neuroglancer builds them from the page origin).
+  - path: /etc/nginx/conf.d/ngw.conf
+    permissions: '0644'
+    content: |
+      server {
+          listen 8080;
+          server_name _;
+          client_max_body_size 20m;
+
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $http_connection;
+          # Event streams (chat replies, viewer state) must not be buffered or cut off.
+          proxy_buffering off;
+          proxy_cache off;
+          proxy_read_timeout 1h;
+          proxy_send_timeout 1h;
+
+          location ~ ^/(v|neuroglancer|socket|action|volume_response|events|state|credentials)/ {
+              proxy_pass http://127.0.0.1:8772;
+          }
+          location / {
+              proxy_pass http://127.0.0.1:8771;
+          }
+      }
+
+runcmd:
+  - [ sh, -c, 'echo "VM created at $(date)" > /var/log/ngw-install.log' ]
+  - [ sh, -c, 'id ngw || useradd --system --home-dir /opt/ngw --shell /sbin/nologin ngw' ]
+  - [ sh, -c, 'mkdir -p /opt/ngw/cache && chown -R ngw:ngw /opt/ngw && chmod 700 /etc/ngw' ]
+  # uv for everyone in /usr/local/bin
+  - [ sh, -c, 'curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh' ]
+  # The URL browsers use for the live viewer: this VM's address on 8080 (edit /etc/ngw/public.env for a hostname).
+  - [ sh, -c, 'echo "NGW_VIEWER_PUBLIC_URL=http://$(hostname -I | cut -d" " -f1):8080" > /etc/ngw/public.env' ]
+  # nginx may proxy to local ports and listen on 8080 (SELinux); open 8080 if firewalld runs.
+  - [ sh, -c, 'setsebool -P httpd_can_network_connect 1' ]
+  - [ sh, -c, 'semanage port -a -t http_port_t -p tcp 8080 2>/dev/null || semanage port -m -t http_port_t -p tcp 8080 || true' ]
+  - [ sh, -c, 'if systemctl is-active --quiet firewalld; then firewall-cmd --permanent --add-port=8080/tcp && firewall-cmd --reload; fi' ]
+  - [ sh, -c, 'systemctl daemon-reload && systemctl enable --now nginx ngw-update.timer && systemctl enable ngw-app' ]
+  - [ sh, -c, 'systemctl start --no-block ngw-app; echo "ngw installed $(date)" >> /var/log/ngw-install.log' ]
