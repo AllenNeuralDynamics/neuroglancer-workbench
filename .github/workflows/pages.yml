@@ -1,7 +1,7 @@
 # Publish the static app (Atlas, Projects, Viewer with the public Neuroglancer) to GitHub Pages.
 # The atlas data is read at runtime from s3://aind-scratch-data/neuroglancer-workbench/atlas/ (published by the
 # hcr-neuroglancer-views capsule). The Projects tab comes from AllenNeuralDynamics/neuroglancer-workbench-packs,
-# checked out with the NGW_READ_TOKEN secret (read access to that repo). The packs repo triggers a rebuild with a
+# checked out with a short-lived token from the org's release-bot GitHub App (org variable/secret). The packs repo triggers a rebuild with a
 # `packs-updated` repository dispatch when its main branch changes.
 name: Pages
 
@@ -27,10 +27,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.SEMANTIC_RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.SEMANTIC_RELEASE_BOT_PRIVATE_KEY }}
+          owner: AllenNeuralDynamics
+          repositories: neuroglancer-workbench-packs
       - uses: actions/checkout@v4
         with:
           repository: AllenNeuralDynamics/neuroglancer-workbench-packs
-          token: ${{ secrets.NGW_READ_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
           path: _packs
       - uses: astral-sh/setup-uv@v6
         with:
