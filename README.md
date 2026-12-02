@@ -214,7 +214,8 @@ uv run ngw app --export _site                # static site (Atlas, Projects, pub
 ```
 
 A static build (no chat; links open in the public viewer) is published to GitHub Pages on pushes to `dev` and `main`;
-see [Static site](docs/app.md#static-site-github-pages).
+see [Static site](docs/app.md#static-site-github-pages). Where each part can run, and the plan for a shared org
+server: [docs/deployment.md](docs/deployment.md).
 
 **The assistant** is Claude (haiku by default) driving the same MCP tools coding agents use, in-process:
 - **Datasets:** `find_datasets` / `similar_datasets` / `open_dataset` over the link atlas; `find_assets` over DocDB
