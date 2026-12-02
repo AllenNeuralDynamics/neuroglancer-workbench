@@ -53,7 +53,7 @@ opening a second page.
 
 ### 3. Hosted Python app on the org VM (recommended for a team)
 
-The org has a Rocky Linux VM that serves apps to the whole org. One deployment of `ngw app` there, for up to about 20
+The org has a VM that serves apps to the whole org (now a Windows VM; Rocky Linux notes kept below). One deployment of `ngw app` there, for up to about 20
 users each bringing their own key, gives everyone every tool with nothing to install.
 
 #### Multiple users
@@ -91,7 +91,31 @@ conversation, and the same person in two browsers gets two sessions.
 - Optionally, a team key from a server-side environment variable, used only when a user has none, with a per-session
   budget cap.
 
-#### On the VM (Rocky Linux)
+#### On a Windows VM (Cloudbase-Init)
+
+[`deploy/windows/cloud-init.yaml`](../deploy/windows/cloud-init.yaml) sets the VM up on first boot and holds no
+secrets:
+
+- **Installs** git, NSSM and the AWS CLI (Chocolatey, which works as SYSTEM; winget doesn't), and uv in `C:\ngw\bin`.
+- **Service `NgwApp`** (NSSM, auto-start, restarts on exit; log in `C:\ngw\logs\app.log`) runs
+  `C:\ngw\svc_app.ps1`. On each start it:
+  - reads `C:\secrets\ngw.env` (Administrators and SYSTEM only);
+  - clones or updates neuroglancer-workbench (`dev`) and neuroglancer-workbench-packs (`main`) with `GITHUB_TOKEN`,
+    passed as a header so it never lands in `.git/config`;
+  - runs `uv sync --no-dev --extra app --extra s3`;
+  - syncs the atlas from scratch into `C:\ngw\cache\ngw-atlas` (incremental);
+  - runs `ngw app --bind 0.0.0.0 --port 8771 --viewer-port 8772`.
+- **Firewall:** 8771 (app) and 8772 (live viewer), domain and private networks only.
+- **Nightly update:** a scheduled task restarts the service at 4 am, which pulls the code, packs and atlas.
+
+After the first boot, fill in `C:\secrets\ngw.env` (`GITHUB_TOKEN` with read access to both repos;
+`ANTHROPIC_API_KEY` for the chat) and run `Restart-Service NgwApp`. Users open `http://<vm>:8771`.
+
+Limits of this first deployment: the app is still **single-session** (everyone shares one viewer, one chat and the
+key in `ngw.env`), and there is no TLS or sign-in, so keep it on the org network. Sessions (option A) and a proxy
+with sign-in come next.
+
+#### On a Linux VM (Rocky Linux)
 
 - **Install:** uv and Python 3.12; `uv sync --extra app --extra atlas` in a checkout pinned to a commit.
 - **Service:** a systemd unit runs `ngw app --bind 127.0.0.1 --port 8771` as a service account, restarting on
