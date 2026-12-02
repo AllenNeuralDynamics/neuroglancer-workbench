@@ -11,7 +11,7 @@ import json
 from importlib import resources
 from pathlib import Path
 
-from neuroglancer_workbench.app.atlas_page import render_page
+from neuroglancer_workbench.atlas.page import render_page
 from neuroglancer_workbench.engine.state import DEFAULT_VIEWER
 from neuroglancer_workbench.workbench import Workbench
 

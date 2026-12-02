@@ -23,7 +23,13 @@ import numpy as np
 from neuroglancer_workbench.engine import nifti
 from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError, read_json
-from neuroglancer_workbench.engine.state import PANEL_PIXELS, SPACE, dimensions, state_url
+from neuroglancer_workbench.engine.state import (
+    PANEL_PIXELS,
+    SPACE,
+    dimensions,
+    layer_url,
+    state_url,
+)
 from neuroglancer_workbench.engine.zarr import (
     central_chunk,
     coarsest_level,
@@ -243,31 +249,6 @@ def channel_color(name: str) -> str:
     if nm is None:
         return "#9e9e9e"
     return PALETTE[min(PALETTE, key=lambda w: abs(w - nm))]
-
-
-def layer_url(source: Any) -> str | None:  # noqa: ANN401
-    """Return the data URL of a layer source, without the format prefix.
-
-    Parameters
-    ----------
-    source : Any
-        A layer's ``source``: text, ``{"url": …}`` or a list of either.
-
-    Returns
-    -------
-    str or None
-        ``s3://…`` or ``https://…`` URL, or None.
-    """
-    if isinstance(source, list):
-        source = source[0] if source else None
-    if isinstance(source, dict):
-        source = source.get("url")
-    if not isinstance(source, str):
-        return None
-    for prefix in ("zarr://", "zarr2://", "zarr3://", "n5://", "precomputed://", "nifti://"):
-        if source.startswith(prefix):
-            return source[len(prefix) :].rstrip("/")
-    return source.rstrip("/")
 
 
 def summarize_state(state: dict[str, Any]) -> dict[str, Any]:

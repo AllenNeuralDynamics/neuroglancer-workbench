@@ -12,9 +12,9 @@ import pytest
 
 from neuroglancer_workbench import cli
 from neuroglancer_workbench.app import server as app_server
-from neuroglancer_workbench.app.atlas_page import DATA_FILE, build_page
 from neuroglancer_workbench.app.chat import ChatAgent
 from neuroglancer_workbench.app.server import AppServer
+from neuroglancer_workbench.atlas.page import DATA_FILE, build_page
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.workbench import WorkbenchError
 

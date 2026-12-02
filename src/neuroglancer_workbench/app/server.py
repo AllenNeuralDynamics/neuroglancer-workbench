@@ -36,8 +36,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from neuroglancer_workbench.app.atlas_page import DATA_FILE, render_page
 from neuroglancer_workbench.app.chat import ChatAgent
+from neuroglancer_workbench.atlas.page import DATA_FILE, render_page
 from neuroglancer_workbench.atlas.query import AtlasError
 from neuroglancer_workbench.engine.state import state_url
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError

@@ -199,3 +199,28 @@ def state_url(state: dict[str, Any], base: str | None = None) -> str:
     """
     viewer = base or os.environ.get("NGW_NEUROGLANCER_URL") or DEFAULT_VIEWER
     return f"{viewer}#!{quote(json.dumps(state, separators=(',', ':')), safe='')}"
+
+
+def layer_url(source: Any) -> str | None:  # noqa: ANN401
+    """Return the data URL of a layer source, without the format prefix.
+
+    Parameters
+    ----------
+    source : Any
+        A layer's ``source``: text, ``{"url": …}`` or a list of either.
+
+    Returns
+    -------
+    str or None
+        ``s3://…`` or ``https://…`` URL, or None.
+    """
+    if isinstance(source, list):
+        source = source[0] if source else None
+    if isinstance(source, dict):
+        source = source.get("url")
+    if not isinstance(source, str):
+        return None
+    for prefix in ("zarr://", "zarr2://", "zarr3://", "n5://", "precomputed://", "nifti://"):
+        if source.startswith(prefix):
+            return source[len(prefix) :].rstrip("/")
+    return source.rstrip("/")

@@ -13,6 +13,7 @@ from .catalog import FAMILIES, update_catalog
 from .embed import embed
 from .features import update_features
 from .links import update_links
+from .page import build_page, serve
 from .store import ASSETS, FEATURES, LINKS, atlas_dir, read_rows
 
 STAGES = ["index", "features", "embed"]
@@ -71,8 +72,6 @@ def run(args: argparse.Namespace, stages: list[str]) -> int:
     int
         0 on success, 1 if DocDB or S3 can't be read.
     """
-    from neuroglancer_workbench.app.atlas_page import build_page  # noqa: PLC0415
-
     directory = atlas_dir(Path(args.out) if args.out else None)
     source = HttpSource(default_cache_dir())
     families = set(args.families)
@@ -127,8 +126,6 @@ def _serve(args: argparse.Namespace) -> int:
     int
         0 after the server stops, 1 if no page has been built.
     """
-    from neuroglancer_workbench.app.atlas_page import serve  # noqa: PLC0415
-
     site = atlas_dir(Path(args.out) if args.out else None) / "site"
     if not (site / "index.html").is_file():
         print(f"error: no atlas page in {site}; run `ngw atlas build` first", file=sys.stderr)
