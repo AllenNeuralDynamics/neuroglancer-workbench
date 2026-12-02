@@ -13,6 +13,7 @@ import pytest
 from neuroglancer_workbench import cli
 from neuroglancer_workbench.app import server as app_server
 from neuroglancer_workbench.app.atlas_page import DATA_FILE, build_page
+from neuroglancer_workbench.app.chat import ChatAgent
 from neuroglancer_workbench.app.server import AppServer
 from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.workbench import WorkbenchError
@@ -66,6 +67,16 @@ class FakeWorkbench:
             raise WorkbenchError("there is no view yet")
         return {"layers": [{"name": "a"}]}
 
+    def view_label(self) -> str | None:
+        """Name the current view.
+
+        Returns
+        -------
+        str or None
+            Always None here.
+        """
+        return None
+
     def open_link(self, url: str) -> dict[str, Any]:
         """Open a link.
 
@@ -89,6 +100,66 @@ class FakeWorkbench:
         self.opened.append(url)
         where = {"viewer_url": "v"} if self.viewer else {"viewer_warning": "no viewer"}
         return {"summary": {"layers": []}, "pointer": None, **where}
+
+    def current_state(self) -> dict[str, Any]:
+        """Return the current state.
+
+        Returns
+        -------
+        dict
+            State.
+
+        Raises
+        ------
+        WorkbenchError
+            Before anything is opened.
+        """
+        if not self.opened:
+            raise WorkbenchError("there is no view yet")
+        return {"layers": [{"name": "a"}]}
+
+    def share(self) -> dict[str, Any]:
+        """Make a link to the current view.
+
+        Returns
+        -------
+        dict
+            ``url``, ``short`` and ``warnings``.
+        """
+        self.current_state()
+        return {"url": "https://ng/#!{}", "short": False, "warnings": ["long"]}
+
+    def project_cards(self) -> list[dict[str, Any]]:
+        """List project cards.
+
+        Returns
+        -------
+        list[dict]
+            One card.
+        """
+        return [{"id": "p", "name": "P"}]
+
+    def project_sources(self, project: str) -> list[dict[str, str]]:
+        """Return a project's files.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+
+        Returns
+        -------
+        list[dict]
+            One file.
+
+        Raises
+        ------
+        WorkbenchError
+            For unknown projects.
+        """
+        if project != "p":
+            raise WorkbenchError(f"unknown project '{project}'")
+        return [{"title": "project.yaml", "text": "id: p"}]
 
 
 def call(app: AppServer, path: str, body: Any = None, raw: bytes | None = None) -> tuple[int, Any]:  # noqa: ANN401
@@ -177,6 +248,33 @@ def test_app_routes(site: Path) -> None:
         assert call(app, "api/open", raw=b"")[0] == 400  # no url
         assert call(app, "api/open", {"url": 3})[0] == 400
         assert call(app, "api/other", {})[0] == 404
+        assert call(app, "api/projects") == (200, [{"id": "p", "name": "P"}])
+        assert call(app, "api/projects/p/sources")[1][0]["text"] == "id: p"
+        status, out = call(app, "api/projects/q/sources")
+        assert status == 404 and "unknown project" in out["error"]
+    finally:
+        app.close()
+
+
+def test_bring_your_own_link(site: Path) -> None:
+    """Pasted links, pointers and state JSON open; the current view exports as link and state."""
+    assert app_server.as_link(" https://ng/#!s3://b/x.json ") == "https://ng/#!s3://b/x.json"
+    assert app_server.as_link("s3://b/view.json").endswith("/#!s3://b/view.json")
+    assert app_server.as_link("https://h/state.json").endswith("/#!https://h/state.json")
+    assert app_server.as_link('{"layers": []}').split("#!", 1)[1].startswith("%7B")
+    with pytest.raises(WorkbenchError, match="valid state JSON"):
+        app_server.as_link("{nope")
+    workbench = FakeWorkbench()
+    app = AppServer(workbench, site).start()
+    try:
+        status, out = call(app, "api/export")
+        assert status == 422 and "no view" in out["error"]
+        status, _ = call(app, "api/open", {"url": '{"layers": [{"name": "a"}]}'})
+        assert status == 200 and "#!" in workbench.opened[-1]
+        assert call(app, "api/open", {"url": "{bad"})[0] == 422
+        status, out = call(app, "api/export")
+        assert status == 200 and out["url"] == "https://ng/#!{}" and out["chars"] == 15
+        assert out["state"] == {"layers": [{"name": "a"}]} and out["name"] == "view"
     finally:
         app.close()
 
@@ -245,20 +343,25 @@ def test_cli(
             served.append("close")
 
     monkeypatch.setattr(app_server, "AppServer", App)
+    monkeypatch.setattr(ChatAgent, "warm", lambda self: served.append("warm"))
     monkeypatch.setenv("NGW_CACHE_DIR", str(tmp_path))
-    assert main(["app", "--port", "0", "--open"]) == 0
-    assert served[0] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
-    assert served[1] == ("forever", True) and "workbench app:" in capsys.readouterr().out
+    assert main(["app", "--port", "0", "--open", "--key-env", "NGW_NO_KEY"]) == 0
+    assert served[0] == "warm"
+    assert served[1][:3] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
+    assert isinstance(served[1][3], ChatAgent) and served[1][3].settings.key_source == "not set"
+    assert served[2] == ("forever", True) and "workbench app:" in capsys.readouterr().out
 
     import neuroglancer_workbench.server as mcp_server
 
     monkeypatch.setattr(mcp_server, "serve", lambda workbench, transport: served.append(transport))
     served.clear()
     assert main(["mcp", "--app", "--atlas", str(tmp_path / "a")]) == 0
-    assert served == [(tmp_path / "a" / "site", 8771), "start", "stdio", "close"]
+    assert served[0] == "warm" and served[1][:2] == (tmp_path / "a" / "site", 8771)
+    assert served[2:] == ["start", "stdio", "close"]
     assert "workbench app:" in capsys.readouterr().err
     served.clear()
     assert main(["mcp"]) == 0 and served == ["stdio"]
     monkeypatch.setenv("NGW_LINK_STORE", "not-a-store")
     assert main(["app"]) == 1
-    assert cli._atlas_site("x") == Path("x") / "site"
+    assert main(["mcp"]) == 1
+    assert cli._atlas_dir("x") == Path("x")

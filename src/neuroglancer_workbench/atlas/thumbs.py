@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from neuroglancer_workbench.engine import nifti
+from neuroglancer_workbench.engine.nifti import NIFTI
 from neuroglancer_workbench.engine.sources import DataSource
 from neuroglancer_workbench.engine.zarr import read_level
 
@@ -90,12 +92,14 @@ def projection(
 ) -> np.ndarray:
     """Return the z maximum-intensity projection of a store's thumbnail level.
 
+    NIfTI volumes are small and whole: their central z section is returned instead.
+
     Parameters
     ----------
     source : DataSource
         Metadata reader.
     url : str
-        OME-Zarr store (axes ending in z, y, x).
+        OME-Zarr store (axes ending in z, y, x) or NIfTI volume.
     chunks : DataSource or None
         Chunk reader.
     side : int
@@ -106,6 +110,10 @@ def projection(
     np.ndarray
         2D float array (y, x).
     """
+    if NIFTI.search(url):
+        # MRI and templates: the central section; a projection would show only the skull.
+        volume, _ = nifti.read_volume(source, url)
+        return volume[volume.shape[0] // 2]
     volume = read_level(source, url, thumb_level(source, url, side), chunks=chunks)
     while volume.ndim > 3:
         volume = volume[0]
@@ -135,6 +143,8 @@ def normalize(image: np.ndarray) -> np.ndarray:
 def pick_channels(sources: list[list[str]]) -> list[list[str]]:
     """Choose up to ``MAX_CHANNELS`` image layers, skipping 405 nm when others exist.
 
+    NIfTI layers are separate scans rather than channels: only the first (main) one is used.
+
     Parameters
     ----------
     sources : list[list[str]]
@@ -145,6 +155,8 @@ def pick_channels(sources: list[list[str]]) -> list[list[str]]:
     list[list[str]]
         The chosen pairs.
     """
+    if sources and NIFTI.search(sources[0][1]):
+        return sources[:1]
     others = [s for s in sources if wavelength(s[0] + " " + s[1]) != 405]
     return (others or sources)[:MAX_CHANNELS]
 

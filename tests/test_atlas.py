@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
+import math
+import struct
 import sys
 import threading
 import types
@@ -20,7 +23,7 @@ from neuroglancer_workbench.app import atlas_page
 from neuroglancer_workbench.atlas import catalog, embed, features, links, store, thumbs
 from neuroglancer_workbench.atlas import cli as atlas_cli
 from neuroglancer_workbench.cli import main
-from neuroglancer_workbench.engine import docdb, zarr
+from neuroglancer_workbench.engine import docdb, nifti, zarr
 from neuroglancer_workbench.engine.sources import SourceError
 
 B = "s3://b"
@@ -216,19 +219,21 @@ def s3_fetch(files: dict[str, bytes], page: int = 3, namespace: bool = True) -> 
         prefix = query["prefix"][0]
         start = int(query.get("continuation-token", ["0"])[0])
         keys = sorted(k[len(f"s3://{bucket}/") :] for k in files if k.startswith(f"s3://{bucket}/"))
+        flat = "delimiter" not in query
         entries: list[tuple[str, str]] = []
         for key in keys:
             if not key.startswith(prefix):
                 continue
             rest = key[len(prefix) :]
-            entry = ("Prefix", prefix + rest.split("/")[0] + "/") if "/" in rest else ("Key", key)
+            folder = "/" in rest and not flat
+            entry = ("Prefix", prefix + rest.split("/")[0] + "/") if folder else ("Key", key)
             if entry not in entries:
                 entries.append(entry)
         chunk = entries[start : start + page]
         more = start + page < len(entries)
         xmlns = ' xmlns="http://s3.amazonaws.com/doc/2006-03-01/"' if namespace else ""
         body = "".join(
-            f"<Contents><Key>{v}</Key></Contents>"
+            f"<Contents><Key>{v}</Key><Size>{len(files[f's3://{bucket}/{v}'])}</Size></Contents>"
             if k == "Key"
             else f"<CommonPrefixes><Prefix>{v}</Prefix></CommonPrefixes>"
             for k, v in chunk
@@ -553,6 +558,7 @@ def test_links_helpers() -> None:
     assert links.layer_url([{"url": "zarr://s3://b/x.zarr"}]) == "s3://b/x.zarr"
     assert links.layer_url([]) is None and links.layer_url({"x": 1}) is None
     assert links.layer_url("s3://b/y") == "s3://b/y"
+    assert links.layer_url("zarr://s3://b/y.zarr/") == "s3://b/y.zarr"
     summary = links.summarize_state({
         "dimensions": {"x": [0.5, "um"], "c": [1, ""], "z": [1, "furlong"]},
         "layers": {"img": {"type": "image", "source": "zarr://s3://b/a.zarr"},
@@ -777,6 +783,213 @@ def test_thumb_errors(tmp_path: Path) -> None:
         thumbs.make("x", [["CH_488", "z"]], tmp_path, source)
 
 
+def nifti_file(
+    values: np.ndarray,
+    datatype: int = 512,
+    *,
+    form: str = "sform",
+    slope: float = 0.0,
+    big: bool = False,
+    gz: bool = True,
+    units: int = 2,
+) -> bytes:
+    """Encode a small NIfTI-1 volume: 50 µm voxels, x and y flipped, offset (1, 2, 3) mm.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        3D data, indexed (z, y, x).
+    datatype : int
+        NIfTI datatype code.
+    form : str
+        Placement: ``sform``, ``qform`` (the same transform as a quaternion) or ``none``.
+    slope : float
+        ``scl_slope`` (``scl_inter`` is 1 when set).
+    big : bool
+        Big-endian.
+    gz : bool
+        Gzip the file.
+    units : int
+        ``xyzt_units``.
+
+    Returns
+    -------
+    bytes
+        File content.
+    """
+    order = ">" if big else "<"
+    header = bytearray(352)
+    struct.pack_into(f"{order}i", header, 0, 348)
+    z, y, x = values.shape
+    struct.pack_into(f"{order}8h", header, 40, 3, x, y, z, 1, 1, 1, 1)
+    struct.pack_into(f"{order}h", header, 70, datatype)
+    struct.pack_into(f"{order}8f", header, 76, 1.0, 0.05, 0.05, 0.05, 0, 0, 0, 0)
+    struct.pack_into(f"{order}3f", header, 108, 352.0, slope, 1.0 if slope else 0.0)
+    header[123] = units
+    struct.pack_into(
+        f"{order}2h", header, 252, *{"sform": (1, 2), "qform": (1, 0)}.get(form, (0, 0))
+    )
+    struct.pack_into(f"{order}6f", header, 256, 0, 0, 1, 1.0, 2.0, 3.0)  # 180° about z
+    affine = [-0.05, 0, 0, 1, 0, -0.05, 0, 2, 0, 0, 0.05, 3]
+    struct.pack_into(f"{order}12f", header, 280, *affine)
+    data = bytes(header) + values.astype(order + nifti.DTYPES[datatype]).tobytes()
+    return gzip.compress(data) if gz else data
+
+
+def test_nifti() -> None:
+    """Headers, placement (sform, qform or none), scaling and malformed files."""
+    values = np.arange(24, dtype=np.uint16).reshape(2, 3, 4)
+    header = nifti.parse_header(nifti_file(values))
+    assert header["shape"] == [4, 3, 2] and header["unit_um"] == 1e3
+    assert nifti.world_box_um(header) == ([900.0, 1925.0, 3050.0], [200.0, 150.0, 100.0])
+    assert nifti.voxel_um(header) == 50.0
+    qform = nifti.parse_header(nifti_file(values, form="qform", big=True, gz=False))
+    assert nifti.world_box_um(qform) == nifti.world_box_um(header)
+    plain = nifti.parse_header(nifti_file(values, form="none", units=3))
+    assert nifti.world_box_um(plain) == ([0.1, 0.075, 0.05], [0.2, 0.15, 0.1])
+    assert nifti._quaternion_affine((0, 0, 0, 0, 0, 0), -1, [1, 1, 2])[2, 2] == -2
+    source = MemorySource({
+        "s3://b/v.nii.gz": nifti_file(values, slope=2.0),
+        "s3://b/short.nii": nifti_file(values, gz=False)[:399],
+    })
+    volume, _ = nifti.read_volume(source, "s3://b/v.nii.gz")
+    assert volume.shape == (2, 3, 4) and volume[1, 2, 3] == 23 * 2 + 1
+    with pytest.raises(nifti.NiftiError, match="truncated data"):
+        nifti.read_volume(source, "s3://b/short.nii")
+    unknown = bytearray(nifti_file(values, gz=False))
+    struct.pack_into("<h", unknown, 70, 3)
+    for data, problem in [
+        (b"\x1f\x8bjunk", "bad gzip"),
+        (b"abc", "truncated header"),
+        (bytes(352), "not a NIfTI-1"),
+        (bytes(unknown), "unknown datatype"),
+    ]:
+        with pytest.raises(nifti.NiftiError, match=problem):
+            nifti.parse_header(data)
+
+
+def test_name_parts() -> None:
+    """Names without a platform (processed MRI) or subject (templates) still parse."""
+    mri = "837229_2026-05-19_09-21-41_processed_2026-06-02_23-51-41"
+    assert catalog.name_parts(mri, ["MRI"]) == {
+        "platform": "MRI", "subject": "837229", "acquired": "2026-05-19_09-21-41",
+        "processed": "2026-06-02_23-51-41",
+    }  # fmt: skip
+    assert catalog.name_parts("836934_2026-02-04_09-20-46", [])["platform"] == ""
+    assert catalog.name_parts("KimLab-DevCCF-v1_2024-04-21_00-00-00", ["MRI"]) == {
+        "platform": "KimLab-DevCCF-v1", "subject": "", "acquired": "2024-04-21_00-00-00",
+        "processed": "",
+    }  # fmt: skip
+    assert catalog.name_parts("odd name", []) is None
+    record = {"name": "KimLab-DevCCF-v1_2024-04-21_00-00-00", "location": "s3://b/k"}
+    assert catalog.flatten(record, "template")["subject_id"] is None
+    match = catalog.query("mri")[0]["$match"]
+    assert match["data_description.modalities.abbreviation"] == "MRI"
+
+
+MRI = "836656_2026-03-25_09-44-54_processed_2026-04-04_15-26-26"
+TEMPLATE = "KimLab-DevCCF-v9_2024-01-01_00-00-00"
+LABELS = "KimLab-Labels_2024-01-01_00-00-00"
+EXA = "exaSPIM_7_2024-06-30_15-49-32_fusion_2025-02-06_17-40-49"
+
+
+def volume_world() -> dict[str, bytes]:
+    """Build an S3 world of MRI, template and exaSPIM assets.
+
+    Returns
+    -------
+    dict
+        URL -> bytes.
+    """
+    rng = np.random.default_rng(1)
+    image = rng.integers(1, 500, size=(4, 6, 5)).astype(np.uint16)
+    mri, tpl = f"{B}/{MRI}", f"{B}/{TEMPLATE}"
+    files = {
+        f"{mri}/NIfTI/m/m_7/m_7.nii.gz": nifti_file(image, 4),
+        f"{mri}/NIfTI/m/m_2/m_2.nii.gz": nifti_file(image[:1], 4),
+        f"{mri}/NIfTI/m/m_1/m_1_subvol_0.nii.gz": nifti_file(image[:1]),
+        f"{mri}/skull-strip/m_7_skull_strip_mask.nrrd": b"",
+        f"{tpl}/50um/MRI-T2_50um.nii.gz": nifti_file(image[:2], 16),
+        f"{tpl}/50um/Big_50um.nii.gz": nifti_file(image),
+        f"{tpl}/50um/Annotations_50um.nii.gz": nifti_file(image % 3),
+        f"{tpl}/50um/Labels_float_50um.nii.gz": nifti_file(image, 16),
+        f"{tpl}/50um/Ids_int64_50um.nii.gz": nifti_file(image, 1024),
+        f"{tpl}/50um/Corrupt_50um.nii.gz": b"junk",
+        f"{tpl}/10um/MRI-T2_10um.nii.gz": nifti_file(image),
+        f"{B}/{LABELS}/Annotations.nii": nifti_file(image % 3, gz=False),
+    }
+    exa = f"{B}/{EXA}"
+    ome_store(
+        files, f"{exa}/fused.zarr", rng.integers(1, 9, size=(1, 1, 2, 70, 3)), (1, 1, 2, 70, 3)
+    )
+    files[f"{exa}/soma_detection/merged_soma_locations.csv"] = b'xyz\n"(1, 2, 3)"\n"(4, 5, 6)"\n\n'
+    return files
+
+
+def test_volume_families(tmp_path: Path) -> None:
+    """MRI scans and templates get NIfTI views, exaSPIM a fused one; each is measured."""
+    files = volume_world()
+    source, fetch = MemorySource(files), s3_fetch(files)
+    assets = [
+        {"name": MRI, "family": "mri", "location": f"{B}/{MRI}"},
+        {"name": TEMPLATE, "family": "template", "location": f"{B}/{TEMPLATE}"},
+        {"name": LABELS, "family": "template", "location": f"{B}/{LABELS}"},
+        {"name": EXA, "family": "exaspim", "location": f"{B}/{EXA}"},
+        {"name": "MRI_none", "family": "mri", "location": f"{B}/none"},
+        {"name": "exa_none", "family": "exaspim", "location": f"{B}/none"},
+    ]
+    rows = by_name(links.update_links(tmp_path, assets, source, fetch, workers=1))
+    mri = rows[MRI]
+    assert mri["kind"] == "volume" and mri["best_path"] == "synthesized:volume"
+    assert [s[0] for s in store.loads(mri["image_sources"])] == ["m_7", "m_2"]
+    assert mri["voxel_um"] == 50.0
+    state = json.loads(urllib.parse.unquote(mri["ng_url"].split("#!", 1)[1]))
+    assert state["layout"] == "4panel" and state["layers"][0]["source"].startswith("nifti://s3://")
+    assert [layer["visible"] for layer in state["layers"]] == [True, False]
+    assert state["position"] == [875.0, 1850.0, 3100.0] and state["crossSectionScale"] == 0.375
+    tpl = rows[TEMPLATE]
+    names = [s[0] for s in store.loads(tpl["image_sources"])]
+    assert names == ["MRI-T2_50um", "Big_50um"] and tpl["n_segmentation"] == 1
+    state = json.loads(urllib.parse.unquote(tpl["ng_url"].split("#!", 1)[1]))
+    assert state["layers"][-1]["type"] == "segmentation"
+    labels = json.loads(urllib.parse.unquote(rows[LABELS]["ng_url"].split("#!", 1)[1]))
+    assert "position" not in labels and labels["layers"][0]["type"] == "segmentation"
+    exa = rows[EXA]
+    assert exa["kind"] == "fused" and store.loads(exa["image_sources"]) == [
+        ["fused", f"{B}/{EXA}/fused.zarr"]
+    ]
+    state = json.loads(urllib.parse.unquote(exa["ng_url"].split("#!", 1)[1]))
+    assert 'default="#ffffff"' in state["layers"][0]["shader"]
+    assert rows["MRI_none"]["ng_url"] is None and rows["exa_none"]["ng_url"] is None
+    feats = by_name(
+        features.update_features(
+            tmp_path, assets, list(rows.values()), source, fetch, tail_of(files), workers=1
+        )
+    )
+    assert feats[MRI]["extent_um"] == [250.0, 300.0, 200.0] and feats[MRI]["thumb"]
+    assert feats[MRI]["scale_tier"] == "circuit" and not feats[MRI]["errors"]
+    assert feats[EXA]["n_cells"] == 2 and feats[EXA]["thumb"]
+
+
+def test_volume_helpers() -> None:
+    """NIfTI choice, flat contrast, soma tables and NIfTI thumbnail channels."""
+    sizes = {
+        "a/scan.nii.gz": 10, "a/huge.nii.gz": links.NIFTI_MAX_BYTES + 1, "a/x_subvol_0.nii": 1,
+        "t/T_10um.nii.gz": 5, "t/T_50um.nii.gz": 5, "t/readme.md": 1,
+    }  # fmt: skip
+    assert links.pick_nifti(sizes) == ["a/scan.nii.gz", "t/T_50um.nii.gz"]
+    assert links.pick_nifti({"a.nii": 1}) == ["a.nii"]
+    assert links._percentiles(np.full(4, 5.0)) == [5.0, 5.05]
+    assert links.synthesize_nifti(f"{B}/x", ["missing.nii.gz"], MemorySource({})) is None
+    files = {f"{B}/e/soma_detection/somas_locations_raw.csv": b"xyz\n1\n"}
+    source = MemorySource(files)
+    assert features.exaspim_content(f"{B}/e", ["soma_detection"], source) == {"n_cells": 1}
+    assert features.exaspim_content(f"{B}/x", ["soma_detection"], source) == {}
+    assert features.exaspim_content(f"{B}/e", [], source) == {}
+    pairs = [["T2", "s3://b/a.nii.gz"], ["adc", "s3://b/b.nii.gz"]]
+    assert thumbs.pick_channels(pairs) == pairs[:1]
+
+
 def test_embed(built: dict[str, Any]) -> None:
     """Layouts place viewable assets; appearance needs two thumbnails; scale is explicit."""
     rows, name = embed.embed(
@@ -839,6 +1052,63 @@ def test_embed_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert name == "umap"
     assert reduce(np.arange(60.0).reshape(20, 3)).shape == (20, 2)
     assert reduce(np.arange(6.0).reshape(2, 3)).shape == (2, 2)
+
+
+def test_layout_shaping() -> None:
+    """Weighted groups, duplicate packing, and voxel-size bands in the scale layout."""
+    group = embed._group(["a", "a", "b", None], 2.0, min_count=2)
+    assert np.allclose(np.linalg.norm(group[0] - group[2]), 2.0)  # "b" pooled into "other"
+    multi = embed._group([["x", "y"], ["x"], []], 1.0, multi=True)
+    assert np.allclose(np.linalg.norm(multi, axis=1), [1 / math.sqrt(2), 1 / math.sqrt(2), 0])
+    # Five copies of one row and one other row: copies ring their shared point, inside the gap.
+    matrix = np.array([[0.0, 0.0]] * 5 + [[10.0, 0.0]])
+    calls = []
+
+    def reducer(m: np.ndarray, **settings: float) -> np.ndarray:
+        """Record the rows reduced and return them as points.
+
+        Parameters
+        ----------
+        m : np.ndarray
+            Rows.
+        **settings : float
+            UMAP settings.
+
+        Returns
+        -------
+        np.ndarray
+            The rows.
+        """
+        calls.append((len(m), settings))
+        return m
+
+    points = embed.reduce_unique(matrix, reducer, n_neighbors=7)
+    assert calls == [(2, {"n_neighbors": 7})]
+    radii = np.linalg.norm(points[:5], axis=1)
+    assert len({tuple(p) for p in points[:5].round(6)}) == 5 and radii.max() < embed.PACK * 10
+    assert points[5].tolist() == [10.0, 0.0]
+    assert embed.reduce_unique(np.ones((3, 2)), reducer).tolist() == [[1.0, 1.0]] * 3
+    rows = [
+        {"name": n, "acquired": a, "log_voxel": v, "log_extent": 1.0}
+        for n, a, v in [("b", "2024", 0.255), ("a", "2023", 0.2551), ("c", None, 2.0),
+                        ("d", "2025", None)]
+    ]  # fmt: skip
+    points = embed.scale_points(rows)
+    width = embed.SCALE_BAND * math.sqrt(2)
+    assert points[1, 0] == pytest.approx(0.2551 - width / 2)  # oldest left
+    assert points[0, 0] == pytest.approx(0.255 + width / 2)
+    assert points[2, 0] == 2.0 and np.isnan(points[3, 0])
+    place = {"project_name": "PLACE", "voxel_um": 0.16, "extent_um": [1600.0, 3200.0, 800.0]}
+    embed.to_tissue(place)
+    assert place["voxel_um"] == pytest.approx(0.01) and place["extent_um"] == [100.0, 200.0, 50.0]
+    assert place["scale_tier"] == "synapse" and place["expansion"] == 16.0
+    assert place["log_extent"] == pytest.approx(math.log10(1e6))
+    bare = {"project_name": "PLACE"}
+    embed.to_tissue(bare)
+    assert bare["log_voxel"] is None and bare["log_extent"] is None and bare["scale_tier"] is None
+    other = {"project_name": "Q", "voxel_um": 1.0}
+    embed.to_tissue(other)
+    assert other == {"project_name": "Q", "voxel_um": 1.0}
 
 
 def test_page(built: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:

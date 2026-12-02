@@ -13,17 +13,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from neuroglancer_workbench.atlas.links import layer_url
+from neuroglancer_workbench.atlas.query import AtlasIndex, brief, find_assets
 from neuroglancer_workbench.engine import (
     EngineError,
     HttpSource,
     View,
     default_cache_dir,
+    nifti,
     render_recipe,
 )
 from neuroglancer_workbench.engine.context import RenderContext
 from neuroglancer_workbench.engine.discovery import discover
+from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
-from neuroglancer_workbench.packs import Pack, PackValidationError, discover_packs, load_pack
+from neuroglancer_workbench.engine.state import PANEL_PIXELS
+from neuroglancer_workbench.engine.zarr import extent_um
+from neuroglancer_workbench.packs import Pack, PackValidationError, cards, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
 from neuroglancer_workbench.review.session import default_review_dir
 from neuroglancer_workbench.review.tools import ReviewTools, has_review_layer
@@ -37,6 +43,7 @@ from neuroglancer_workbench.viewers import (
     store_from_env,
     summarize,
 )
+from neuroglancer_workbench.viewtools import ViewError, ViewTools, um_per_unit, um_to_position
 
 PACKS_ENV = "NGW_PACKS_DIR"
 
@@ -56,7 +63,7 @@ def default_packs_dir() -> Path:
     return Path(os.environ.get(PACKS_ENV) or "projects")
 
 
-class Workbench(ReviewTools):
+class Workbench(ReviewTools, ViewTools):
     """One user's session.
 
     Parameters
@@ -74,6 +81,8 @@ class Workbench(ReviewTools):
     review_dir : Path or None
         Where reviews are saved; defaults to ``NGW_REVIEW_DIR`` or
         ``~/.neuroglancer-workbench/reviews``.
+    atlas_dir : Path or None
+        Link atlas folder (``atlas.parquet``); defaults to ``<cache>/ngw-atlas``.
     """
 
     def __init__(
@@ -84,6 +93,7 @@ class Workbench(ReviewTools):
         viewer_factory: Callable[[], Any] | None = None,
         viewer_url: str | None = None,
         review_dir: Path | None = None,
+        atlas_dir: Path | None = None,
     ) -> None:
         """Set up the session; packs load on first use."""
         self.packs_dir = Path(packs_dir or default_packs_dir())
@@ -101,6 +111,7 @@ class Workbench(ReviewTools):
         # loaded with show=False, which then is the current view instead.
         self._live_current = False
         self._packs: dict[str, Pack] = {}
+        self.atlas = AtlasIndex(atlas_dir or default_cache_dir() / "ngw-atlas")
 
     # --- projects ------------------------------------------------------------------------
 
@@ -157,6 +168,38 @@ class Workbench(ReviewTools):
                 "recipes": len(pack.recipes),
             })
         return out
+
+    def project_cards(self) -> list[dict[str, Any]]:
+        """Summarise every valid pack for the app's Projects tab.
+
+        Returns
+        -------
+        list[dict]
+            One card per pack (see :func:`neuroglancer_workbench.packs.cards.card`); invalid
+            packs give ``{"id", "error"}``.
+        """
+        out = []
+        for root in discover_packs(self.packs_dir):
+            try:
+                out.append(cards.card(self.pack(root.name)))
+            except WorkbenchError as err:
+                out.append({"id": root.name, "error": str(err)})
+        return out
+
+    def project_sources(self, project: str) -> list[dict[str, str]]:
+        """Return a pack's files and what the assistant is told about it, for reading in full.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+
+        Returns
+        -------
+        list[dict]
+            See :func:`neuroglancer_workbench.packs.cards.sources`.
+        """
+        return cards.sources(self.pack(project), self.describe_project(project))
 
     def describe_project(self, project: str) -> dict[str, Any]:
         """Describe what a project holds and which recipes it offers.
@@ -519,12 +562,47 @@ class Workbench(ReviewTools):
             state, pointer = expand_link(url, self.source)
         except LinkError as err:
             raise WorkbenchError(str(err)) from err
+        self._place_camera(state)
         with self._lock:
             self._view = View(state, url, [], {"link": pointer or "inline"})
             self._review = None
             out = {"summary": summarize(state), "pointer": pointer}
             out.update(self._show(state) if show else self._hold())
         return out
+
+    def _place_camera(self, state: dict[str, Any]) -> None:
+        """Centre a state without a position on its first image volume, in place.
+
+        Saved pipeline states often leave the camera to the browser, so agents (and
+        summaries) wouldn't know where the view is. Any failure leaves the state as it was.
+
+        Parameters
+        ----------
+        state : dict
+            Neuroglancer state.
+        """
+        if state.get("position") or not all(a in (state.get("dimensions") or {}) for a in "xyz"):
+            return
+        for layer in state.get("layers") or []:
+            if not isinstance(layer, dict) or layer.get("type") != "image":
+                continue
+            url = layer_url(layer.get("source"))
+            if not url or not (".zarr" in url or NIFTI.search(url)):
+                continue
+            try:
+                if NIFTI.search(url):
+                    center, size = nifti.world_box_um(nifti.read_header(self.source, url))
+                    bounds = {a: (c - s / 2, c + s / 2) for a, c, s in zip("xyz", center, size)}
+                else:
+                    bounds = extent_um(self.source, url.rstrip("/"))
+                center = [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
+                state["position"] = um_to_position(state, center)
+            except (SourceError, KeyError, ViewError, NiftiError):
+                continue  # try the next image layer
+            if not state.get("crossSectionScale"):
+                width = (bounds["x"][1] - bounds["x"][0]) / um_per_unit(state)
+                state["crossSectionScale"] = width / PANEL_PIXELS
+            return
 
     def undo(self) -> dict[str, Any]:
         """Go back to the previous view in the live viewer.
@@ -578,4 +656,118 @@ class Workbench(ReviewTools):
         try:
             return self._viewer.screenshot(size=(width, height), timeout=timeout)
         except ViewerError as err:
+            raise WorkbenchError(str(err)) from err
+
+    # --- datasets (link atlas and DocDB) -------------------------------------------------
+
+    def find_datasets(
+        self,
+        query: str = "",
+        family: str | None = None,
+        labelled: str | None = None,
+        latest_only: bool = True,
+        limit: int = 10,
+        sort_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Search the link atlas for datasets with Neuroglancer views.
+
+        Parameters
+        ----------
+        query : str
+            Words that must all appear (name, mouse, project, genotype, genes, injections).
+        family : str or None
+            ``hcr``, ``smartspim``, ``exaspim``, ``mri`` or ``template``.
+        labelled : str or None
+            Labelled class from the genotype, e.g. ``inhibitory``.
+        latest_only : bool
+            Only the newest processing of each acquisition.
+        limit : int
+            Most datasets returned.
+        sort_by : str or None
+            ``cells``, ``spots``, ``acquired`` or ``name``.
+
+        Returns
+        -------
+        dict
+            ``total`` and ``datasets``.
+        """
+        return self.atlas.search(query, family, labelled, latest_only, limit, sort_by)
+
+    def similar_datasets(self, name: str, k: int = 5, layout: str = "all") -> dict[str, Any]:
+        """Find the datasets nearest to one on the atlas map.
+
+        Parameters
+        ----------
+        name : str
+            Dataset name (or a unique part).
+        k : int
+            How many.
+        layout : str
+            Map layout to measure in.
+
+        Returns
+        -------
+        dict
+            The dataset and its neighbours.
+        """
+        return self.atlas.similar(name, k, layout)
+
+    def open_dataset(self, name: str, view: str | None = None) -> dict[str, Any]:
+        """Open a dataset's Neuroglancer view from the atlas in the live viewer.
+
+        Parameters
+        ----------
+        name : str
+            Dataset name (or a unique part).
+        view : str or None
+            View kind (``fused``, ``atlas``, ``tiles``, ``spots``); the best one by default.
+
+        Returns
+        -------
+        dict
+            The dataset, its link (``url``), the view summary and where to see it.
+        """
+        row, url = self.atlas.view_url(name, view)
+        out = {"dataset": brief(row), "url": url, **self.open_link(url)}
+        with self._lock:
+            if self._view is not None:
+                self._view.ran_with["dataset"] = row["name"]
+        return out
+
+    def view_label(self) -> str | None:
+        """Name what the current view shows: an atlas dataset or a recipe.
+
+        Returns
+        -------
+        str or None
+            Dataset name, ``<recipe>`` id, or None.
+        """
+        with self._lock:
+            ran_with = self._view.ran_with if self._view is not None else None
+        if not ran_with:
+            return None
+        return ran_with.get("dataset") or ran_with.get("recipe")
+
+    def find_assets(self, **filters: Any) -> dict[str, Any]:  # noqa: ANN401
+        """Look up AIND data assets in DocDB (any modality, with or without views).
+
+        Parameters
+        ----------
+        **filters : Any
+            ``subject_id``, ``project_name``, ``name_contains``, ``modality``, ``data_level``,
+            ``limit``.
+
+        Returns
+        -------
+        dict
+            ``total`` and ``assets``.
+
+        Raises
+        ------
+        WorkbenchError
+            If DocDB can't be reached.
+        """
+        try:
+            return find_assets(**filters)
+        except SourceError as err:
             raise WorkbenchError(str(err)) from err

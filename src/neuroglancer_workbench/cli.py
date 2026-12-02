@@ -48,6 +48,8 @@ description: >
   TODO: what the project is and what data it holds. Run `ngw project inspect` on the
   project or its subjects and write down facts here, not guesses.
 owners: []
+authors: []              # GitHub handles of whoever wrote and reviewed the recipes
+prompts: []              # example requests to the assistant that use the recipes
 variables: []
 discovery:
   adapter: static        # TODO: ophys_mfish_catalog, aind_docdb or static
@@ -333,7 +335,7 @@ def _mcp(args: argparse.Namespace) -> int:
     from neuroglancer_workbench.server import serve  # noqa: PLC0415 - needs the mcp extra
 
     try:
-        workbench = Workbench(Path(args.packs) if args.packs else None)
+        workbench = _session(args)
     except LinkError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -341,7 +343,8 @@ def _mcp(args: argparse.Namespace) -> int:
     if args.app is not None:
         from neuroglancer_workbench.app.server import AppServer  # noqa: PLC0415
 
-        app = AppServer(workbench, _atlas_site(args.atlas), port=args.app).start()
+        site = _atlas_dir(args.atlas) / "site"
+        app = AppServer(workbench, site, port=args.app, chat=_chat(args, workbench)).start()
         print(f"workbench app: {app.url}", file=sys.stderr)  # stdout carries MCP
     try:
         serve(workbench, args.transport)
@@ -351,8 +354,8 @@ def _mcp(args: argparse.Namespace) -> int:
     return 0
 
 
-def _atlas_site(folder: str | None) -> Path:
-    """Return the atlas site folder.
+def _atlas_dir(folder: str | None) -> Path:
+    """Return the atlas folder.
 
     Parameters
     ----------
@@ -362,13 +365,52 @@ def _atlas_site(folder: str | None) -> Path:
     Returns
     -------
     Path
-        ``<atlas folder>/site``.
+        The folder (its page is in ``site/``).
     """
-    return (Path(folder) if folder else default_cache_dir() / "ngw-atlas") / "site"
+    return Path(folder) if folder else default_cache_dir() / "ngw-atlas"
+
+
+def _session(args: argparse.Namespace) -> Workbench:
+    """Make the workbench for ``app`` or ``mcp``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments with ``packs`` and ``atlas``.
+
+    Returns
+    -------
+    Workbench
+        The session; raises ``LinkError`` for a bad link store setting.
+    """
+    packs = Path(args.packs) if args.packs else None
+    return Workbench(packs, atlas_dir=_atlas_dir(args.atlas))
+
+
+def _chat(args: argparse.Namespace, workbench: Workbench) -> Any:  # noqa: ANN401
+    """Make the app's chat agent, with the API key from the environment or a ``.env`` file.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments with ``env_file`` and ``key_env``.
+    workbench : Workbench
+        The session.
+
+    Returns
+    -------
+    ChatAgent
+        The agent.
+    """
+    from neuroglancer_workbench.app.chat import ChatAgent  # noqa: PLC0415
+
+    agent = ChatAgent(workbench, env_file=Path(args.env_file), key_env=args.key_env)
+    agent.warm()
+    return agent
 
 
 def _app(args: argparse.Namespace) -> int:
-    """Serve the workbench app (live viewer + atlas) until interrupted.
+    """Serve the workbench app (live viewer, atlas and chat) until interrupted.
 
     Parameters
     ----------
@@ -383,11 +425,12 @@ def _app(args: argparse.Namespace) -> int:
     from neuroglancer_workbench.app.server import AppServer  # noqa: PLC0415
 
     try:
-        workbench = Workbench(Path(args.packs) if args.packs else None)
+        workbench = _session(args)
     except LinkError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    app = AppServer(workbench, _atlas_site(args.atlas), args.bind, args.port)
+    site = _atlas_dir(args.atlas) / "site"
+    app = AppServer(workbench, site, args.bind, args.port, chat=_chat(args, workbench))
     print(f"workbench app: {app.url}", flush=True)
     app.serve_forever(open_browser=args.open)
     return 0
@@ -875,6 +918,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also serve the workbench app, sharing the agent's viewer (default port 8771)",
     )
     mcp.add_argument("--atlas", help="atlas folder for the app (default: <cache>/ngw-atlas)")
+    _key_args(mcp)
     mcp.set_defaults(func=_mcp)
 
     app = groups.add_parser("app", help="serve the workbench app: live viewer and atlas tabs")
@@ -885,6 +929,7 @@ def build_parser() -> argparse.ArgumentParser:
     app.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
     app.add_argument("--port", type=int, default=8771, help="port (0: any free port)")
     app.add_argument("--open", action="store_true", help="open the app in a browser")
+    _key_args(app)
     app.set_defaults(func=_app)
 
     evals = groups.add_parser("eval", help="evaluate models driving the MCP tools")
@@ -931,6 +976,20 @@ def build_parser() -> argparse.ArgumentParser:
     shots.set_defaults(func=_eval_shots)
     atlas_cli.add_parser(groups)
     return parser
+
+
+def _key_args(cmd: argparse.ArgumentParser) -> None:
+    """Add the options that find the chat's Anthropic API key.
+
+    Parameters
+    ----------
+    cmd : argparse.ArgumentParser
+        Sub-command parser.
+    """
+    cmd.add_argument("--env-file", default=".env", help="chat: .env file holding the API key")
+    cmd.add_argument(
+        "--key-env", default="ANTHROPIC_API_KEY", help="chat: variable holding the API key"
+    )
 
 
 def _recipe_args(cmd: argparse.ArgumentParser, required: bool) -> None:
