@@ -120,7 +120,8 @@ app, its status and a screenshot round trip (events and actions) all worked thro
 - **nginx:** no buffering and 1 h timeouts for event streams; SELinux `httpd_can_network_connect` and port 8080 as
   `http_port_t`; firewalld opens 8080 when it runs.
 
-After boot:
+Deployed 2026-12-02 at **http://10.128.142.7:8080** (`ssh ngw`: user `rocky`, the same key as the
+neuroglancer-chat VM). After boot:
 
 ```bash
 sudo /opt/ngw/new_deploy_keys.sh                 # add the two printed keys to the repos (read-only)

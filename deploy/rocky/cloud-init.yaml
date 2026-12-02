@@ -133,14 +133,15 @@ write_files:
       Type=simple
       User=ngw
       Group=ngw
-      WorkingDirectory=/opt/ngw/neuroglancer-workbench
+      # /opt/ngw, not the checkout: the checkout only exists after ExecStartPre's first clone.
+      WorkingDirectory=/opt/ngw
       EnvironmentFile=/etc/ngw/ngw.env
       EnvironmentFile=-/etc/ngw/public.env
       Environment=NGW_CACHE_DIR=/opt/ngw/cache UV_PYTHON_INSTALL_DIR=/opt/ngw/python UV_CACHE_DIR=/opt/ngw/.cache/uv
       # The first start clones, installs and downloads the atlas (about 400 MB).
       ExecStartPre=/opt/ngw/update.sh
       TimeoutStartSec=45min
-      ExecStart=/usr/local/bin/uv run --no-sync ngw app --login --bind 127.0.0.1 --port 8771 --viewer-port 8772 \
+      ExecStart=/usr/local/bin/uv --directory /opt/ngw/neuroglancer-workbench run --no-sync ngw app --login --bind 127.0.0.1 --port 8771 --viewer-port 8772 \
         --packs /opt/ngw/neuroglancer-workbench-packs/projects --atlas /opt/ngw/cache/ngw-atlas
       Restart=always
       RestartSec=60
@@ -206,6 +207,8 @@ runcmd:
   - [ sh, -c, 'mkdir -p /opt/ngw/cache && chown -R ngw:ngw /opt/ngw && chmod 700 /etc/ngw' ]
   # uv for everyone in /usr/local/bin
   - [ sh, -c, 'curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh' ]
+  # The installer leaves cloud-init's temp label on uv, which SELinux won't let systemd execute.
+  - [ sh, -c, 'restorecon -v /usr/local/bin/uv /usr/local/bin/uvx' ]
   # The URL browsers use for the live viewer: this VM's address on 8080 (edit /etc/ngw/public.env for a hostname).
   - [ sh, -c, 'echo "NGW_VIEWER_PUBLIC_URL=http://$(hostname -I | cut -d" " -f1):8080" > /etc/ngw/public.env' ]
   # nginx may proxy to local ports and listen on 8080 (SELinux); open 8080 if firewalld runs.
