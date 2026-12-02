@@ -6,6 +6,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -390,8 +391,11 @@ def _session(args: argparse.Namespace) -> Workbench:
     """
     packs = Path(args.packs) if args.packs else None
     bind, port = getattr(args, "bind", DEFAULT_BIND), getattr(args, "viewer_port", 0)
+    public = getattr(args, "viewer_public_url", None)
     return Workbench(
-        packs, atlas_dir=_atlas_dir(args.atlas), viewer_factory=lambda: LiveViewer(bind, port)
+        packs,
+        atlas_dir=_atlas_dir(args.atlas),
+        viewer_factory=lambda: LiveViewer(bind, port, public_url=public),
     )
 
 
@@ -948,6 +952,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="live Neuroglancer viewer port (0: any free port)",
+    )
+    app.add_argument(
+        "--viewer-public-url",
+        default=os.environ.get("NGW_VIEWER_PUBLIC_URL"),
+        help="base URL browsers reach the viewer at behind a reverse proxy, e.g. http://vm:8080 "
+        "(default: $NGW_VIEWER_PUBLIC_URL)",
     )
     app.add_argument("--open", action="store_true", help="open the app in a browser")
     app.add_argument(

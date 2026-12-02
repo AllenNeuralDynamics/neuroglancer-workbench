@@ -53,7 +53,7 @@ opening a second page.
 
 ### 3. Hosted Python app on the org VM (recommended for a team)
 
-The org has a VM that serves apps to the whole org (now a Windows VM; Rocky Linux notes kept below). One deployment of `ngw app` there, for up to about 20
+The org runs Rocky Linux VMs that serve apps over the VPN (e.g. neuroglancer-chat at `http://10.128.141.81:8080`). One deployment of `ngw app` there, for up to about 20
 users each bringing their own key, gives everyone every tool with nothing to install.
 
 #### Multiple users
@@ -91,52 +91,55 @@ conversation, and the same person in two browsers gets two sessions.
 - Optionally, a team key from a server-side environment variable, used only when a user has none, with a per-session
   budget cap.
 
-#### On a Windows VM (Cloudbase-Init)
+#### On the org VM (Rocky Linux 9, cloud-init)
 
-[`deploy/windows/cloud-init.yaml`](../deploy/windows/cloud-init.yaml) sets the VM up on first boot and holds no
-secrets:
+[`deploy/rocky/cloud-init.yaml`](../deploy/rocky/cloud-init.yaml) follows the neuroglancer-chat VM (Rocky 9, systemd,
+`/etc/<app>.env`) and holds no secrets. **Only ports 22 and 8080 reach these VMs over the VPN** (checked 2026-12-02
+against the neuroglancer-chat VM: every other port is dropped), so everything is served on 8080:
 
-- **Installs** git, NSSM and the AWS CLI (Chocolatey, which works as SYSTEM; winget doesn't), and uv in `C:\ngw\bin`.
-- **Service `NgwApp`** (NSSM, auto-start, restarts on exit; log in `C:\ngw\logs\app.log`) runs
-  `C:\ngw\svc_app.ps1`. On each start it:
-  - reads `C:\secrets\ngw.env` (Administrators and SYSTEM only);
-  - clones or updates neuroglancer-workbench (`dev`) and neuroglancer-workbench-packs (`main`) with a read-only
-    deploy key per repo (`C:\secrets\ssh\<repo>`, GitHub's host key pinned), or else `GITHUB_TOKEN`, passed as a
-    header so it never lands in `.git/config`;
-  - runs `uv sync --no-dev --extra app --extra s3`;
-  - syncs the atlas from scratch into `C:\ngw\cache\ngw-atlas` (incremental);
-  - runs `ngw app --bind 0.0.0.0 --port 8771 --viewer-port 8772`.
-- **Firewall:** 8771 (app) and 8772 (live viewer), domain and private networks only.
-- **Nightly update:** a scheduled task restarts the service at 4 am, which pulls the code, packs and atlas.
+```
+browser -> nginx :8080 -> app 127.0.0.1:8771          (page, API, chat, atlas)
+                       -> live viewer 127.0.0.1:8772  (/v/, /neuroglancer/, /socket/, /action/,
+                                                       /volume_response/, /events/, /state/, /credentials/)
+```
 
-After the first boot, give the VM read access to the two internal repos. Deploy keys are recommended: the org blocks
-fine-grained tokens, and a classic token reaches every repo you can. Run `C:\ngw\new_deploy_keys.ps1` as
-Administrator and add each printed public key under that repo's Settings ? Deploy keys, with write access off.
-Optionally put `ANTHROPIC_API_KEY` in `C:\secrets\ngw.env`, then run `Restart-Service NgwApp`. Users open `http://<vm>:8771`.
+Neuroglancer's page builds its request URLs from `window.location.origin`, so the viewer works behind the proxy once
+the app hands out the public address: `ngw app --viewer-public-url` (or `NGW_VIEWER_PUBLIC_URL`, written to
+`/etc/ngw/public.env` at boot as `http://<VM IP>:8080`). Checked locally with nginx in front of a live viewer: the
+app, its status and a screenshot round trip (events and actions) all worked through one port.
 
-Limits of this first deployment: the app is still **single-session** (everyone shares one viewer, one chat and the
-key in `ngw.env`), and there is no TLS or sign-in, so keep it on the org network. Sessions (option A) and a proxy
-with sign-in come next.
+- **Service `ngw-app`** (user `ngw`, `/opt/ngw`): `ExecStartPre=/opt/ngw/update.sh` clones or updates
+  neuroglancer-workbench (`dev`) and neuroglancer-workbench-packs (`main`), runs `uv sync --no-dev --extra app
+  --extra s3`, and syncs the atlas from scratch (`uvx --from awscli aws s3 sync`, incremental). It keeps the copy on
+  disk if GitHub or S3 is unreachable. A timer restarts it nightly at 4 am.
+- **Repo access:** read-only deploy keys (`sudo /opt/ngw/new_deploy_keys.sh` prints them; add each under the repo's
+  Settings → Deploy keys), GitHub's host key pinned. Or `GITHUB_TOKEN` in `/etc/ngw/ngw.env`, sent as a header only.
+- **Secrets:** `/etc/ngw/ngw.env` (root, 0600): `ANTHROPIC_API_KEY` for a team key, or leave it empty and users paste
+  their own in the chat settings.
+- **nginx:** no buffering and 1 h timeouts for event streams; SELinux `httpd_can_network_connect` and port 8080 as
+  `http_port_t`; firewalld opens 8080 when it runs.
 
-#### On a Linux VM (Rocky Linux)
+After boot:
 
-- **Install:** uv and Python 3.12; `uv sync --extra app --extra atlas` in a checkout pinned to a commit.
-- **Service:** a systemd unit runs `ngw app --bind 127.0.0.1 --port 8771` as a service account, restarting on
-  failure.
-- **Reverse proxy:** nginx or Caddy terminates TLS and proxies the app and the Neuroglancer server, including its
-  event streams (no buffering, long timeouts).
-  - SELinux: `setsebool -P httpd_can_network_connect 1` so nginx may proxy.
-  - Firewall: `firewall-cmd --add-service=https --permanent`.
+```bash
+sudo /opt/ngw/new_deploy_keys.sh                 # add the two printed keys to the repos (read-only)
+sudo vi /etc/ngw/ngw.env                         # optional ANTHROPIC_API_KEY
+sudo systemctl restart ngw-app                   # first start: clone, install, ~400 MB atlas
+sudo journalctl -u ngw-app -n 100 --no-pager     # progress and errors
+# open http://<VM_IP>:8080
+```
+
+Limits: still **single-session** (everyone shares one viewer and chat, and a pasted key applies to everyone) and
+plain HTTP on the org network. Sessions (option A) come next.
+
+#### Notes for a hardened setup
+
 - **Access:** org network only, or oauth2-proxy limited to the AllenNeuralDynamics GitHub org, so the page and
-  people's keys sit behind sign-in.
-- **Live viewer behind the proxy:** the viewer URL the app hands the page must be the proxied, public one, not
-  `127.0.0.1:<port>`. Neuroglancer's server needs a fixed port and the public base URL. Check this first, with one
-  user, before adding sessions.
-- **Updates:** pull and restart. Sessions are in memory, so a restart drops conversations; keys remembered in
-  browsers come back.
+  people's keys sit behind sign-in; TLS at nginx once the VM has a hostname.
+- **Updates:** restart pulls. Sessions are in memory, so a restart drops conversations; keys remembered in browsers
+  come back.
 - **Load:** 20 users is light. Chat turns wait mostly on the API; atlas and DocDB reads are cached. A VM with 4 CPUs
   and 8–16 GB is plenty.
-
 #### Steps
 
 1. Confirm the VM: OS version, Python, the existing proxy, how other apps are exposed (URL, sign-in), and the

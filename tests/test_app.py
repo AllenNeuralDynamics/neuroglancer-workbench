@@ -369,7 +369,8 @@ def test_cli(
 
 def test_session_viewer_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``--bind 0.0.0.0 --viewer-port N`` puts the live viewer where remote users reach it."""
-    monkeypatch.setattr(cli, "LiveViewer", lambda bind, port: (bind, port))
+    monkeypatch.setattr(cli, "LiveViewer", lambda bind, port, public_url: (bind, port, public_url))
+    monkeypatch.delenv("NGW_VIEWER_PUBLIC_URL", raising=False)
     args = cli.build_parser().parse_args([
         "app",
         "--atlas",
@@ -379,9 +380,12 @@ def test_session_viewer_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         "--viewer-port",
         "8772",
     ])
-    assert cli._session(args)._viewer_factory() == ("0.0.0.0", 8772)
+    assert cli._session(args)._viewer_factory() == ("0.0.0.0", 8772, None)
+    monkeypatch.setenv("NGW_VIEWER_PUBLIC_URL", "http://vm:8080")
+    args = cli.build_parser().parse_args(["app", "--atlas", str(tmp_path)])
+    assert cli._session(args)._viewer_factory() == ("127.0.0.1", 0, "http://vm:8080")
     mcp = cli.build_parser().parse_args(["mcp", "--atlas", str(tmp_path)])
-    assert cli._session(mcp)._viewer_factory() == ("127.0.0.1", 0)
+    assert cli._session(mcp)._viewer_factory() == ("127.0.0.1", 0, None)
 
 
 def test_static_export(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:

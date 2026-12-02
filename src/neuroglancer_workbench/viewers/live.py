@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from .summary import summarize
 
@@ -62,10 +63,20 @@ class LiveViewer:
         Port; 0 picks a free one.
     viewer : Any or None
         An existing ``neuroglancer.Viewer`` (for tests).
+    public_url : str or None
+        Base URL browsers reach the viewer at when it sits behind a reverse proxy (e.g.
+        ``http://vm:8080``); replaces the scheme, host and port of :attr:`url`.
     """
 
-    def __init__(self, bind_address: str = DEFAULT_BIND, port: int = 0, viewer: Any = None) -> None:  # noqa: ANN401
+    def __init__(
+        self,
+        bind_address: str = DEFAULT_BIND,
+        port: int = 0,
+        viewer: Any = None,  # noqa: ANN401
+        public_url: str | None = None,
+    ) -> None:
         """Start (or wrap) the viewer."""
+        self.public_url = public_url.rstrip("/") if public_url else None
         self._ng = _neuroglancer()
         if viewer is None:
             self._ng.set_server_bind_address(bind_address, port)
@@ -83,9 +94,10 @@ class LiveViewer:
         Returns
         -------
         str
-            ``http://<host>:<port>/v/<token>/``.
+            ``http://<host>:<port>/v/<token>/``, on :attr:`public_url` when set.
         """
-        return self._viewer.get_viewer_url()
+        url = self._viewer.get_viewer_url()
+        return self.public_url + urlsplit(url).path if self.public_url else url
 
     @property
     def state(self) -> dict[str, Any]:
