@@ -21,6 +21,7 @@
   #now { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #now b { color: var(--text); font-weight: 600; }
   #now a { color: var(--accent); margin-left: 8px; }
+  #who { margin-left: 10px; color: var(--dim); white-space: nowrap; }
   .hbtn { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; cursor: pointer; margin-left: 10px; }
   .hbtn.on { border-color: var(--accent); color: var(--accent); }
   #body { display: grid; grid-template-columns: 1fr 5px var(--chat-w); min-height: 0; }
@@ -183,6 +184,8 @@
   <button class="tab" data-tab="atlas">Atlas</button>
   <button class="tab" data-tab="projects">Projects</button>
   <div id="now"></div>
+  <span id="who" hidden></span>
+  <button class="hbtn" id="logoutBtn" title="Log out of this browser" hidden>Log out</button>
   <button class="hbtn" id="linkBtn" title="Open your own Neuroglancer link, or copy and export this view">Link</button>
   <button class="hbtn on" id="chatToggle" title="Show or hide the chat (Ctrl+/)">Chat</button>
 </header>
@@ -268,6 +271,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&l
 function toast(text, ok) { const t = $("toast"); t.innerHTML = text; t.classList.toggle("ok", !!ok); t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ok ? 3000 : 8000); }
 function money(v) { return v == null ? "–" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(3); }
 function num(v) { return v == null ? "–" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : String(v); }
+function keyName() { return status && status.user ? "ngw-key:" + status.user : "ngw-key"; }
 function secs(v) { return v == null ? "–" : v.toFixed(1) + " s"; }
 async function post(path, body) {
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
@@ -316,7 +320,12 @@ function renderNow() {
   $("now").innerHTML = name + layers + link;
 }
 async function refresh() {
-  try { status = await (await fetch("api/status")).json(); } catch (e) { return; }
+  try {
+    const r = await fetch("api/status");
+    if (r.status === 401) { location.href = "login"; return; }
+    status = await r.json();
+  } catch (e) { return; }
+  if (status.user) { $("who").textContent = status.user; $("who").hidden = $("logoutBtn").hidden = false; }
   ensureViewer(); renderNow();
   if (document.querySelector("#pane-atlas.on")) ensureAtlas();
 }
@@ -670,7 +679,7 @@ function renderSettings() {
   }
   $("budget").value = s.budget_usd;
   $("keyInfo").textContent = s.key_set ? `A key is set (${s.key_source}).` : "No key set. It is kept in the app's memory only, unless you tick remember.";
-  $("keyRemember").checked = Boolean(localStorage.getItem("ngw-key"));
+  $("keyRemember").checked = Boolean(localStorage.getItem(keyName()));
 }
 async function saveSettings(body) {
   try { chat.settings = await post("api/chat/settings", body); renderSettings(); renderStats(); if (!chat.transcript.length) renderLog(); }
@@ -681,11 +690,11 @@ $("model2").onchange = e => saveSettings({model: e.target.value});
 $("budget").onchange = e => saveSettings({budget_usd: parseFloat(e.target.value) || 0});
 $("keySave").onclick = async () => {
   const key = $("key").value.trim(); if (!key) return;
-  if ($("keyRemember").checked) localStorage.setItem("ngw-key", key);
+  if ($("keyRemember").checked) localStorage.setItem(keyName(), key);
   await saveSettings({api_key: key}); $("key").value = "";
 };
-$("keyRemember").onchange = e => { if (!e.target.checked) localStorage.removeItem("ngw-key"); };
-$("keyClear").onclick = () => { localStorage.removeItem("ngw-key"); saveSettings({clear_key: true}); };
+$("keyRemember").onchange = e => { if (!e.target.checked) localStorage.removeItem(keyName()); };
+$("keyClear").onclick = () => { localStorage.removeItem(keyName()); saveSettings({clear_key: true}); };
 $("showArgs").onchange = renderLog;
 function drawer(id, btn) {
   const on = !$(id).classList.contains("on");
@@ -825,6 +834,8 @@ function startStatic() {
   $("chatToggle").classList.remove("on");
 }
 
+$("logoutBtn").onclick = async () => { await post("api/logout"); location.href = "login"; };
+
 /* ---------- start ---------- */
 async function start() {
   if (STATIC) {
@@ -836,7 +847,7 @@ async function start() {
   if (localStorage.getItem("ngw-chat") === "0") setChat(false);
   await refresh(); show((location.hash || "#atlas").slice(1));
   try { chat = await (await fetch("api/chat")).json(); } catch (e) { /* server too old */ }
-  const saved = localStorage.getItem("ngw-key");
+  const saved = localStorage.getItem(keyName());
   if (saved && !chat.settings.key_set) { await saveSettings({api_key: saved}); }
   renderSettings(); renderLog(); renderStats();
   if (!chat.settings.key_set) drawer("settings", $("setBtn"));

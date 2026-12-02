@@ -298,6 +298,84 @@ def test_app_limits_and_fallbacks(site: Path, monkeypatch: pytest.MonkeyPatch) -
     empty.close()
 
 
+def visit(app: AppServer, path: str, body: Any = None, cookie: str = "") -> tuple[int, Any, str]:  # noqa: ANN401
+    """Request a path as a browser with (or without) the login cookie.
+
+    Parameters
+    ----------
+    app : AppServer
+        Running app.
+    path : str
+        Path (without the leading slash).
+    body : Any
+        JSON body for a POST.
+    cookie : str
+        ``Cookie`` header.
+
+    Returns
+    -------
+    tuple[int, Any, str]
+        Status, parsed JSON (or page text) and the ``Set-Cookie`` header ("" when none).
+    """
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(app.url + path, data=data, headers={"Cookie": cookie})
+    try:
+        response = urllib.request.urlopen(request, timeout=10)
+    except urllib.error.HTTPError as err:
+        response = err
+    with response:
+        payload, kind = response.read(), response.headers["Content-Type"]
+        status, sets = response.getcode(), response.headers.get("Set-Cookie") or ""
+    return status, json.loads(payload) if "json" in kind else payload.decode("utf-8"), sets
+
+
+def test_login_sessions(site: Path) -> None:
+    """With login, each name gets its own session; without the cookie, pages and API refuse."""
+    made: list[FakeWorkbench] = []
+
+    def new_session() -> tuple[FakeWorkbench, ChatAgent]:
+        """Make a user's session.
+
+        Returns
+        -------
+        tuple
+            Workbench and chat.
+        """
+        made.append(FakeWorkbench())
+        return made[-1], ChatAgent(made[-1])
+
+    app = AppServer(FakeWorkbench(), site, new_session=new_session).start()
+    try:
+        status, page, _ = visit(app, "")  # redirected to the form
+        assert status == 200 and "Enter your name" in page and not made
+        assert visit(app, "api/status")[:2] == (401, {"error": "log in first", "login": True})
+        assert visit(app, "api/chat/reset", {})[0] == 401
+        assert visit(app, "api/status", cookie="ngw_user=Not Valid")[0] == 401
+        assert visit(app, "api/projects")[0] == 200 and visit(app, "atlas/")[0] == 200
+        assert visit(app, "api/login", {"name": "no spaces"})[0] == 400
+        assert visit(app, "api/login", {"name": 3})[0] == 400
+        status, out, sets = visit(app, "api/login", {"name": " @Jane.Doe "})
+        assert out == {"user": "jane.doe"} and "ngw_user=jane.doe;" in sets and "HttpOnly" in sets
+        jane, bob = "ngw_user=jane.doe", "ngw_user=bob"
+        assert visit(app, "api/login", {"name": "bob"})[1] == {"user": "bob"} and len(made) == 2
+        assert visit(app, "api/open", {"url": "https://ng/#!x", "name": "A"}, jane)[0] == 200
+        assert visit(app, "api/status", cookie=jane)[1]["current"]["name"] == "A"
+        mine = visit(app, "api/status", cookie=bob)[1]
+        assert mine["current"] is None and mine["user"] == "bob"
+        assert visit(app, "api/login", {"name": "jane.doe"})[0] == 200 and len(made) == 2
+        assert "Neuroglancer workbench" in visit(app, "", cookie=jane)[1]
+        assert visit(app, "api/chat", cookie=jane)[0] == 200
+        assert visit(app, "api/export", cookie=bob)[0] == 422  # bob has no view
+        assert "Max-Age=0" in visit(app, "api/logout", {}, jane)[2]
+    finally:
+        app.close()
+    single = AppServer(FakeWorkbench(), site).start()
+    try:
+        assert visit(single, "login")[0] == 404 and visit(single, "api/login", {})[0] == 404
+    finally:
+        single.close()
+
+
 def test_serve_forever(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``serve_forever`` opens the browser and closes the socket when serving ends."""
     opened: list[str] = []
@@ -350,6 +428,11 @@ def test_cli(
     assert served[1][:3] == (tmp_path / "ngw-atlas" / "site", "127.0.0.1", 0)
     assert isinstance(served[1][3], ChatAgent) and served[1][3].settings.key_source == "not set"
     assert served[2] == ("forever", True) and "workbench app:" in capsys.readouterr().out
+    served.clear()
+    assert main(["app", "--login", "--key-env", "NGW_NO_KEY"]) == 0
+    maker = served[0][-1]  # new_session, passed by keyword
+    workbench, agent = maker()
+    assert isinstance(agent, ChatAgent) and agent.workbench is workbench
 
     import neuroglancer_workbench.server as mcp_server
 

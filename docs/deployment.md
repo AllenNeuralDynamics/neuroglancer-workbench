@@ -58,12 +58,13 @@ users each bringing their own key, gives everyone every tool with nothing to ins
 
 #### Multiple users
 
-Today the app is single-user:
-- **One session:** one `Workbench` (one live viewer and current view) and one `ChatAgent` (conversation, key,
-  budget) per process.
-- **One turn:** a second send while a reply runs gets 409.
+`ngw app --login` implements option A below. Each visitor types a name (no password; it separates colleagues, it
+doesn't authenticate them) and gets their own `Workbench` (live viewer and view) and `ChatAgent` (conversation, key,
+budget), kept in an `HttpOnly` cookie for 30 days. Packs, the atlas and the data cache are shared. Logging in with
+the same name from another browser rejoins the same session. Without `--login` the app has one session, as before.
+Sessions live until the process restarts (the nightly update).
 
-Two ways to serve 20 people without them clashing:
+The two options considered:
 
 | | **A. Sessions in one process** (recommended) | **B. One process per user** |
 |---|---|---|
@@ -129,8 +130,8 @@ sudo journalctl -u ngw-app -n 100 --no-pager     # progress and errors
 # open http://<VM_IP>:8080
 ```
 
-Limits: still **single-session** (everyone shares one viewer and chat, and a pasted key applies to everyone) and
-plain HTTP on the org network. Sessions (option A) come next.
+The service runs `ngw app --login`, so each colleague gets their own viewer, chat and key (see Multiple users).
+Limits: names aren't verified, and it's plain HTTP on the org network.
 
 #### Notes for a hardened setup
 
@@ -144,9 +145,8 @@ plain HTTP on the org network. Sessions (option A) come next.
 
 1. Confirm the VM: OS version, Python, the existing proxy, how other apps are exposed (URL, sign-in), and the
    service account.
-2. Run the current single-user app there behind the proxy, and fix the viewer's public URL.
-3. Add sessions (option A) with tests: two sessions never see each other's view, conversation or key; idle
-   sessions close.
+2. ~~Run the app behind the proxy and fix the viewer's public URL~~ (`deploy/rocky`, `--viewer-public-url`).
+3. ~~Add sessions (option A)~~ (`ngw app --login`). Still to do: close idle sessions.
 4. Add sign-in if the VM's network isn't already restricted to the org.
 5. Link the VM app from the Pages site and the README.
 
