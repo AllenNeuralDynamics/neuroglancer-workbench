@@ -16,8 +16,9 @@ it runs decides what works.
 
 **GitHub Pages (static, no chat).** It is private to AllenNeuralDynamics members, at
 https://ideal-adventure-kkpl54n.pages.github.io/ (also the repo's homepage).
-- **Build:** `.github/workflows/pages.yml` runs `ngw app --export _site` on pushes to `dev` or `main` (or by hand)
-  and deploys it. The `github-pages` environment allows both branches.
+- **Build:** `.github/workflows/pages.yml` checks out neuroglancer-workbench-packs (secret `NGW_READ_TOKEN`) and
+  runs `ngw app --export _site --packs _packs/projects` on pushes to `dev` or `main`, on a `packs-updated` dispatch
+  from the packs repo, or by hand, then deploys it. The `github-pages` environment allows both branches.
 - **Atlas:** read at runtime from `https://aind-scratch-data.s3.amazonaws.com/neuroglancer-workbench/atlas/`, so
   a new atlas (a capsule run) shows without redeploying.
 - **Viewer:** links open in the public viewer (`neuroglancer-demo.appspot.com`) inside the Viewer tab.
@@ -79,7 +80,7 @@ conversation, and the same person in two browsers gets two sessions.
 - **Shared cache:** a single cache folder, `NGW_CACHE_DIR` (DocDB and S3 metadata). Downloads are already atomic
   (`.partial`, then rename), so concurrent users are safe.
 - **Atlas:** read from scratch (or a local copy refreshed by a timer).
-- **Packs:** `projects/` at a pinned commit, updated by redeploying.
+- **Packs:** a clone of neuroglancer-workbench-packs at a pinned commit (`NGW_PACKS_DIR`), updated by redeploying.
 
 #### API keys
 

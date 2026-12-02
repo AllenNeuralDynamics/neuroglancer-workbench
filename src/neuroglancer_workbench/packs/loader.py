@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +25,7 @@ from .templates import entity_names, index_names, is_template, iter_strings, tem
 
 BASE_PREFIX = "base."
 BASE_PRESETS_DIR = Path(__file__).parent / "base_presets"
-KITS_DIR = Path(__file__).parents[1] / "kits"
+KITS_ENV = "NGW_KITS_DIR"  # an extra folder of kits, searched before the one beside the packs
 # project.yaml sections a kit may provide (merged under the pack's own).
 KIT_SECTIONS = (
     "variables",
@@ -235,7 +236,7 @@ def load_pack(root: Path) -> Pack:
         issues.append("project.yaml: include: expected a list of kits")
         include = []
     for entry in include:
-        kit = _load_kit(entry, raw, issues)
+        kit = _load_kit(entry, raw, issues, root)
         if kit is None:
             continue
         raw = _merge_kit(raw, kit.data)
@@ -435,36 +436,72 @@ class _Kit:
     reviews: dict[str, ReviewSchemaSpec]
 
 
-def available_kits(issues: list[str] | None = None) -> dict[str, Path]:
-    """Kits shipped with the engine, by id; unreadable or duplicate kits are skipped.
+def kit_dirs(pack_root: Path | None = None) -> list[Path]:
+    """Folders searched for kits, first match wins.
+
+    Kits live beside the packs: a packs repository holds ``projects/<pack>/`` and
+    ``kits/<kit>/``, so a pack at ``<repo>/projects/<id>`` finds ``<repo>/kits``. ``NGW_KITS_DIR``
+    adds a folder searched first (e.g. a kit under development).
+
+    Parameters
+    ----------
+    pack_root : Path or None
+        A pack directory; its packs folder's sibling ``kits/`` is searched.
+
+    Returns
+    -------
+    list[Path]
+        Folders, in search order (they need not exist).
+    """
+    out = [Path(os.environ[KITS_ENV])] if os.environ.get(KITS_ENV) else []
+    if pack_root is not None:
+        out.append(Path(pack_root).resolve().parent.parent / "kits")
+    return out
+
+
+def available_kits(
+    issues: list[str] | None = None, pack_root: Path | None = None
+) -> dict[str, Path]:
+    """Kits a pack can include, by id; unreadable or duplicate kits are skipped.
 
     Parameters
     ----------
     issues : list[str] or None
         Gets a note for each kit skipped.
+    pack_root : Path or None
+        The pack whose kits folder to search (see :func:`kit_dirs`).
 
     Returns
     -------
     dict[str, Path]
-        Kit id (from its ``kit.yaml``) -> directory.
+        Kit id (from its ``kit.yaml``) -> directory. A kit in an earlier folder hides one with
+        the same id in a later folder; the same id twice in one folder is a problem.
     """
     out: dict[str, Path] = {}
     problems: list[str] = []
-    for path in sorted(KITS_DIR.glob("*/kit.yaml")):
-        data = _read_yaml(path, KITS_DIR, problems)
-        if data is None:
-            continue
-        kit_id = str(data.get("id", path.parent.name))
-        if kit_id in out:
-            problems.append(f"{path.parent.name}/kit.yaml: kit id '{kit_id}' is used twice")
-            continue
-        out[kit_id] = path.parent
+    for base in kit_dirs(pack_root):
+        here: set[str] = set()
+        for path in sorted(base.glob("*/kit.yaml")):
+            data = _read_yaml(path, base, problems)
+            if data is None:
+                continue
+            kit_id = str(data.get("id", path.parent.name))
+            if kit_id in here:
+                problems.append(f"{path.parent.name}/kit.yaml: kit id '{kit_id}' is used twice")
+                continue
+            here.add(kit_id)
+            out.setdefault(kit_id, path.parent)
     if issues is not None:
         issues += [f"kits: {p}" for p in problems]
     return out
 
 
-def _load_kit(entry: Any, project: dict[str, Any], issues: list[str]) -> _Kit | None:  # noqa: ANN401
+def _load_kit(
+    entry: Any,  # noqa: ANN401
+    project: dict[str, Any],
+    issues: list[str],
+    root: Path | None = None,
+) -> _Kit | None:
     """Load one ``include`` entry and check the pack meets the kit's requirements.
 
     Parameters
@@ -475,6 +512,8 @@ def _load_kit(entry: Any, project: dict[str, Any], issues: list[str]) -> _Kit | 
         The pack's raw ``project.yaml``.
     issues : list[str]
         Problems are appended here.
+    root : Path or None
+        The pack directory, for finding kits beside it.
 
     Returns
     -------
@@ -493,7 +532,7 @@ def _load_kit(entry: Any, project: dict[str, Any], issues: list[str]) -> _Kit | 
     ):
         issues.append(f"project.yaml: include {kit_id}: recipes must be a list of recipe ids")
         return None
-    kits = available_kits(issues)
+    kits = available_kits(issues, root)
     if kit_id not in kits:
         issues.append(f"project.yaml: include: unknown kit '{kit_id}'; kits are {sorted(kits)}")
         return None

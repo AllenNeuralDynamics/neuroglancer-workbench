@@ -370,7 +370,19 @@ def test_cli(
 def test_static_export(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """``ngw app --export`` writes the static shell, a remote atlas page and the projects."""
     out = tmp_path / "site"
-    assert main(["app", "--export", str(out), "--atlas-url", "https://b.example/atlas"]) == 0
+    packs = str(Path(__file__).parent / "packs" / "projects")
+    assert (
+        main([
+            "app",
+            "--export",
+            str(out),
+            "--packs",
+            packs,
+            "--atlas-url",
+            "https://b.example/atlas",
+        ])
+        == 0
+    )
     assert "2 projects" in capsys.readouterr().out
     shell = (out / "index.html").read_text("utf-8")
     assert '"atlas_url": "https://b.example/atlas"' in shell and "/*__NGW_STATIC__*/" not in shell

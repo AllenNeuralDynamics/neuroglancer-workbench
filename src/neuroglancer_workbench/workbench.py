@@ -51,15 +51,35 @@ class WorkbenchError(Exception):
     """A request can't be carried out; the message says why and what to do."""
 
 
-def default_packs_dir() -> Path:
-    """Pick the packs directory: ``NGW_PACKS_DIR``, else ``./projects``.
+PACKS_REPO = "neuroglancer-workbench-packs"  # AllenNeuralDynamics/neuroglancer-workbench-packs
+
+
+def default_packs_dir(start: Path | None = None) -> Path:
+    """Pick the packs directory.
+
+    Order: ``NGW_PACKS_DIR``; ``./projects``; ``projects/`` in a checkout of the packs repository
+    beside the working directory or one of its parents (e.g. both repos cloned side by side).
+
+    Parameters
+    ----------
+    start : Path or None
+        Directory to search from; defaults to the working directory.
 
     Returns
     -------
     Path
-        Directory holding pack folders.
+        Directory holding pack folders (``./projects`` when nothing is found).
     """
-    return Path(os.environ.get(PACKS_ENV) or "projects")
+    if os.environ.get(PACKS_ENV):
+        return Path(os.environ[PACKS_ENV])
+    here = (start or Path.cwd()).resolve()
+    if (here / "projects").is_dir():
+        return here / "projects"
+    for folder in (here, *here.parents):
+        candidate = folder.parent / PACKS_REPO / "projects"
+        if candidate.is_dir():
+            return candidate
+    return here / "projects"
 
 
 class Workbench(ReviewTools, ViewTools):

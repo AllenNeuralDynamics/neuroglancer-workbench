@@ -31,7 +31,7 @@ def kit_dirs(pack: Pack) -> dict[str, Path]:
     dict[str, Path]
         Kit id -> folder, in ``include`` order.
     """
-    kits = available_kits()
+    kits = available_kits(pack_root=pack.root)
     ids = [e if isinstance(e, str) else str(e.get("kit", "")) for e in pack.project.include]
     return {k: kits[k] for k in ids if k in kits}
 

@@ -21,8 +21,12 @@ project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
   `evals`. Lower layers never import higher ones; the atlas must not import the app, nor the app the evals.
 - `src/neuroglancer_workbench/viewtools.py`: direct view edits (`set_view`, `set_layer`, annotations, segments,
   layers, `edit_state`), mixed into `Workbench`.
-- `projects/<id>/`: project packs. The engine must never hard-code a project.
-- `tests/`: engine tests. `tests/conftest.py` holds a minimal pack that tests mutate.
+- Packs and kits live in [neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs). `default_packs_dir` finds it beside this
+  checkout; kits are found in the packs' sibling `kits/` folder (or `NGW_KITS_DIR`). The engine must never
+  hard-code a project.
+- `tests/`: engine tests. `tests/conftest.py` holds a minimal pack that tests mutate; `tests/packs/` is a frozen
+  copy of the real packs and kit used as fixtures. Refresh it deliberately when the packs repo changes in a way the
+  tests should cover.
 
 ## Commands
 
@@ -30,8 +34,8 @@ project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
 uv sync
 uv run ruff format && uv run ruff check   # numpy docstrings, type annotations required
 uv run interrogate                        # 100% docstring coverage
-uv run pytest                             # engine tests + every pack's contract tests, 100% coverage
-uv run ngw project validate
+uv run pytest                             # engine tests (with the frozen packs), 100% coverage
+uv run ngw project validate               # the packs repo beside this one
 ```
 
 ## Conventions

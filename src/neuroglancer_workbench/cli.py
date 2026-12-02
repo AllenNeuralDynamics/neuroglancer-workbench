@@ -38,7 +38,7 @@ from neuroglancer_workbench.viewers import (
     summarize,
 )
 from neuroglancer_workbench.viewers.live import DEFAULT_BIND
-from neuroglancer_workbench.workbench import PACKS_ENV, Workbench
+from neuroglancer_workbench.workbench import PACKS_ENV, Workbench, default_packs_dir
 
 _PROJECT_TEMPLATE = """\
 schema_version: "0.1"
@@ -90,6 +90,10 @@ build:
   - block: view
     preset: base.view
 """
+DIR_HELP = (
+    f"directory holding packs (default: ${PACKS_ENV}, ./projects, or projects/ in a "
+    "neuroglancer-workbench-packs checkout beside this one)"
+)
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -833,7 +837,7 @@ def build_parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init", help="create a new pack skeleton")
     init.add_argument("id", help="pack id (lowercase slug)")
     init.add_argument("--name", help="human-readable project name")
-    init.add_argument("--dir", default="projects", help="directory holding packs")
+    init.add_argument("--dir", help=DIR_HELP)
     init.set_defaults(func=_init)
 
     for name, func, text in (
@@ -842,7 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         cmd = commands.add_parser(name, help=text)
         cmd.add_argument("packs", nargs="*", help="pack directories (default: all under --dir)")
-        cmd.add_argument("--dir", default="projects", help="directory holding packs")
+        cmd.add_argument("--dir", help=DIR_HELP)
         cmd.set_defaults(func=func)
 
     fetch = commands.add_parser("fetch-fixture", help="copy remote files into a pack's fixtures")
@@ -850,7 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("urls", nargs="*", help="s3:// or https:// URLs")
     fetch.add_argument("--discover", metavar="KEY", help="also record discovery reads for KEY")
     fetch.add_argument("--rows", help="for CSVs, keep only rows where column=v1,v2,…")
-    fetch.add_argument("--dir", default="projects", help="directory holding packs")
+    fetch.add_argument("--dir", help=DIR_HELP)
     fetch.set_defaults(func=_fetch_fixture)
 
     inspect = commands.add_parser(
@@ -864,7 +868,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     inspect.add_argument("--subject", action="append", default=[], help="subject id (repeatable)")
     inspect.add_argument("--pack", help="use a pack's aind.project_names and aind.subjects")
-    inspect.add_argument("--dir", default="projects", help="directory holding packs")
+    inspect.add_argument("--dir", help=DIR_HELP)
     inspect.add_argument("--names", action="store_true", help="list every asset name")
     inspect.add_argument("--json", action="store_true", help="print the full summary as JSON")
     inspect.set_defaults(func=_inspect)
@@ -912,9 +916,7 @@ def build_parser() -> argparse.ArgumentParser:
     shot.set_defaults(func=_shot)
 
     mcp = groups.add_parser("mcp", help="run the MCP server (stdio) for coding agents")
-    mcp.add_argument(
-        "--packs", help=f"directory holding packs (default: ${PACKS_ENV} or ./projects)"
-    )
+    mcp.add_argument("--packs", help=DIR_HELP)
     mcp.add_argument(
         "--transport", choices=["stdio", "streamable-http"], default="stdio", help="MCP transport"
     )
@@ -931,9 +933,7 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.set_defaults(func=_mcp)
 
     app = groups.add_parser("app", help="serve the workbench app: live viewer and atlas tabs")
-    app.add_argument(
-        "--packs", help=f"directory holding packs (default: ${PACKS_ENV} or ./projects)"
-    )
+    app.add_argument("--packs", help=DIR_HELP)
     app.add_argument("--atlas", help="atlas folder (default: <cache>/ngw-atlas)")
     app.add_argument("--bind", default=DEFAULT_BIND, help="address to serve on")
     app.add_argument("--port", type=int, default=8771, help="port (0: any free port)")
@@ -962,7 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repeat", type=int, default=1, help="runs per case and model")
     run.add_argument("--concurrency", type=int, default=4, help="runs in flight at once")
     run.add_argument("--offline", action="store_true", help="read only the packs' fixtures")
-    run.add_argument("--dir", default="projects", help="directory holding packs")
+    run.add_argument("--dir", help=DIR_HELP)
     run.add_argument("--env-file", default=".env", help=".env file holding the API key")
     run.add_argument(
         "--key-env", default="ANTHROPIC_API_KEY", help="variable holding the Anthropic API key"
@@ -1023,7 +1023,7 @@ def _recipe_args(cmd: argparse.ArgumentParser, required: bool) -> None:
     cmd.add_argument("-p", "--param", action="append", default=[], help="name=value (lists: a,b,c)")
     cmd.add_argument("--offline", action="store_true", help="read only the pack's fixtures")
     cmd.add_argument("--refresh", action="store_true", help="re-fetch data, ignoring the cache")
-    cmd.add_argument("--dir", default="projects", help="directory holding packs")
+    cmd.add_argument("--dir", help=DIR_HELP)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1040,6 +1040,8 @@ def main(argv: list[str] | None = None) -> int:
         Exit code.
     """
     args = build_parser().parse_args(argv)
+    if getattr(args, "dir", "") is None:
+        args.dir = str(default_packs_dir())
     return args.func(args)
 
 

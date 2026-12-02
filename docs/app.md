@@ -203,7 +203,7 @@ open it.
 | Part | On the static site |
 |---|---|
 | **Atlas** | Loads `atlas.json` and thumbnails at runtime from the atlas published by the `hcr-neuroglancer-views` capsule (`--atlas-url`, default `https://aind-scratch-data.s3.amazonaws.com/neuroglancer-workbench/atlas/`), so a new atlas shows without redeploying |
-| **Projects** | Cards and source files baked from the packs at build time |
+| **Projects** | Cards and source files baked at build time from the packs repo (checked out with `NGW_READ_TOKEN`) |
 | **Viewer and Link** | Links (pasted, loaded from `.json`, or picked in the atlas) open in the public Neuroglancer viewer in the Viewer tab; *Copy link* / *Download .json* give the view as opened |
 | **Assistant** | Not available. Prompts are copied instead, to paste into the local app (`uv run ngw app`) |
 

@@ -2,7 +2,7 @@
 
 How to show 3D cell shapes in Neuroglancer, and when to generate meshes on the fly versus ahead of time. The
 measurements were taken on 2026-11-26 on mouse 839909, R1, level-2 mask. Related:
-[mask-display options](../projects/hcr_ctl/docs/mask-display.md) and the speedup table in
+[mask-display options](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/blob/main/projects/hcr_ctl/docs/mask-display.md) and the speedup table in
 [onboarding.md](onboarding.md).
 
 ## Why meshes

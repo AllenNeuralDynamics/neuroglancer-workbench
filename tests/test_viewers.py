@@ -32,7 +32,7 @@ from neuroglancer_workbench.viewers import links as links_module
 from neuroglancer_workbench.viewers.live import NUDGE_DELAY_S, NUDGE_KEY
 from tests.test_engine import MemorySource
 
-HCR = Path(__file__).parents[1] / "projects" / "hcr_ctl"
+HCR = Path(__file__).parent / "packs" / "projects" / "hcr_ctl"
 
 
 class FakeS3:

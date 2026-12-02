@@ -140,7 +140,7 @@ Do this during onboarding, and again whenever a request is slow. Each item is a 
 
 | Symptom | Check | Fix |
 |---|---|---|
-| Masks blink or the tab hangs when zoomed out | Does the volume have a pyramid? Chunk size versus field of view | Use a coarser level for overviews (`mask_l2`: level 0 hangs the tab beyond ~150 µm). Later, re-encode as precomputed with a pyramid ([mask-display.md](../projects/hcr_ctl/docs/mask-display.md)) |
+| Masks blink or the tab hangs when zoomed out | Does the volume have a pyramid? Chunk size versus field of view | Use a coarser level for overviews (`mask_l2`: level 0 hangs the tab beyond ~150 µm). Later, re-encode as precomputed with a pyramid ([mask-display.md](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/blob/main/projects/hcr_ctl/docs/mask-display.md)) |
 | A render takes many seconds | Table size and format | Convert big CSVs to Parquet, and derive per-cell tables once (`cells`: 257 MB CSV, pivot in 1.6 s, then cached) |
 | Selecting a few cells is as slow as showing all of them | Selection only changes which ids are drawn; Neuroglancer still fetches every mask chunk in view | Big selections start hidden with a warning (`max_visible_segments`). Show points, or switch representation: meshes of only the selected cells, or a cropped subset mask. See [meshes.md](meshes.md) |
 | The same query repeats per request | Is the filter pushed into DuckDB? | `where` conditions and `fields`, not Python loops |
@@ -158,7 +158,7 @@ Projects on the same modality and pipeline share most of their data model. For e
 same layout as `hcr_ctl`'s. A **kit** holds that shared part: data-model sections, presets, recipes and review
 schemas. Packs `include` it and add only project context: discovery, context tables, extra recipes and examples.
 
-- **Shipped kits** live in `src/neuroglancer_workbench/kits/`. `aind.hcr` is the AIND HCR pipeline (fused
+- **Kits** live in the packs repo's `kits/` ([neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs)). `aind.hcr` is the AIND HCR pipeline (fused
   channels, level-0 and level-2 masks, cell-by-gene tables, ROI classifier, the per-cell `cells` table) with seven
   recipes.
 - **Write a kit** when a second project shares a modality's layout. Move the shared parts out of the first pack,
