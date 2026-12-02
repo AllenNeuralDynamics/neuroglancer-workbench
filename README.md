@@ -22,7 +22,9 @@ the same recipes.
 
 ## Project packs
 
-A pack is everything project-specific, and nothing else:
+A pack is everything project-specific, and nothing else. Packs and kits live in their own repo,
+[neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs); clone it next to this one and `ngw` finds its `projects/` folder
+(or set `NGW_PACKS_DIR`, or pass `--dir`/`--packs`).
 
 ```
 projects/<id>/
@@ -36,10 +38,10 @@ projects/<id>/
   evals/         # agent eval cases for this project
 ```
 
-The first pack, [`projects/hcr_ctl`](projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning. Its
+The first pack, [`projects/hcr_ctl`](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/tree/main/projects/hcr_ctl), covers multi-round HCR for Cell Types & Learning. Its
 HCR data model, presets and recipes come from the `aind.hcr` kit
-([`src/neuroglancer_workbench/kits/aind_hcr`](src/neuroglancer_workbench/kits/aind_hcr)), which other HCR
-projects include too. [`projects/p3`](projects/p3) (OpenScope P3, mouse 839909) includes the same kit and adds
+([`kits/aind_hcr`](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/tree/main/kits/aind_hcr)), which other HCR
+projects include too. [`projects/p3`](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/tree/main/projects/p3) (OpenScope P3, mouse 839909) includes the same kit and adds
 cell types, gene counts and ophys matches from the project's public HCR release (`cell_types`, `type_query`).
 To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (AIND metadata, what a pack holds,
 caching), then [docs/authoring-packs.md](docs/authoring-packs.md) for the file format.
@@ -146,7 +148,8 @@ Region review lets you sweep a volume and record judgements as data. For example
 ## Contract tests
 
 Installing this package registers a pytest plugin that turns every `project.yaml` under a collected path into
-contract tests, so `pytest projects/` tests every pack.
+contract tests, so `pytest projects/` in the packs repo tests every pack. This repo's own tests use a frozen
+copy of the packs in `tests/packs/`.
 
 | Tier | Status | Checks |
 |---|---|---|

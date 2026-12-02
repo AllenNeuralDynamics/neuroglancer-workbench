@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from neuroglancer_workbench.packs import PackValidationError, discover_packs, load_pack, loader
 from neuroglancer_workbench.packs.models import ProjectSpec
 
-REPO_PROJECTS = Path(__file__).parents[1] / "projects"
+REPO_PROJECTS = Path(__file__).parent / "packs" / "projects"
 
 
 def _set(files: dict[str, Any], dotted: str, value: Any) -> None:  # noqa: ANN401
@@ -323,7 +323,7 @@ def kits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pack_files: dict[str, 
         The kits folder.
     """
     root = tmp_path / "kits"
-    monkeypatch.setattr(loader, "KITS_DIR", root)
+    monkeypatch.setenv(loader.KITS_ENV, str(root))
     project = pack_files["project.yaml"]
     _kit(
         root / "k",
@@ -472,8 +472,20 @@ def test_kit_requirements_and_own_problems(
     assert "kit k: recipes/bad.yaml" in issues
 
 
+def test_kits_beside_packs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kits are found in the packs folder's sibling ``kits/``; ``NGW_KITS_DIR`` comes first."""
+    monkeypatch.delenv(loader.KITS_ENV, raising=False)
+    pack = tmp_path / "repo" / "projects" / "demo"
+    _kit(tmp_path / "repo" / "kits" / "k", {"kit.yaml": {"id": "k"}})
+    assert loader.available_kits(pack_root=pack) == {"k": tmp_path / "repo" / "kits" / "k"}
+    assert loader.available_kits() == {}
+    _kit(tmp_path / "dev" / "k", {"kit.yaml": {"id": "k"}})
+    monkeypatch.setenv(loader.KITS_ENV, str(tmp_path / "dev"))
+    assert loader.available_kits(pack_root=pack) == {"k": tmp_path / "dev" / "k"}
+
+
 def test_hcr_kit_recipes_have_no_examples() -> None:
     """The shipped HCR kit leaves examples to packs (they depend on a pack's fixtures)."""
-    kit = loader.available_kits()["aind.hcr"]
+    kit = loader.available_kits(pack_root=REPO_PROJECTS / "p3")["aind.hcr"]
     for path in (kit / "recipes").glob("*.yaml"):
         assert "examples" not in yaml.safe_load(path.read_text(encoding="utf-8")), path.name

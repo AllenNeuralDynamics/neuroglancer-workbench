@@ -25,7 +25,7 @@ from tests.conftest import minimal_files, write_files
 from tests.test_engine import MemorySource, data_files, eng_pack_files
 from tests.test_viewers import FakeS3
 
-PROJECTS = Path(__file__).parents[1] / "projects"
+PROJECTS = Path(__file__).parent / "packs" / "projects"
 FIXTURES = PROJECTS / "hcr_ctl" / "fixtures" / "data"
 CELL = {"mouse": "800792", "cell_id": 4, "round": "R2"}
 CELL_4_R2 = [283.41, 189.80, 124.5]  # µm, from the R2 cell table
@@ -370,10 +370,19 @@ def test_without_live_viewer(monkeypatch: pytest.MonkeyPatch) -> None:
         wb.open_viewer()
 
 
-def test_default_packs_dir(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``NGW_PACKS_DIR`` overrides ./projects."""
+def test_default_packs_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``NGW_PACKS_DIR``, then ./projects, then a packs checkout beside a parent folder."""
     monkeypatch.delenv("NGW_PACKS_DIR", raising=False)
-    assert default_packs_dir() == Path("projects")
+    work = tmp_path / "code" / "neuroglancer-workbench" / "src"
+    work.mkdir(parents=True)
+    assert default_packs_dir(work) == work.resolve() / "projects"  # nothing found
+    sibling = tmp_path / "code" / "neuroglancer-workbench-packs" / "projects"
+    sibling.mkdir(parents=True)
+    assert default_packs_dir(work) == sibling.resolve()
+    (work / "projects").mkdir()
+    assert default_packs_dir(work) == work.resolve() / "projects"
+    monkeypatch.chdir(work)
+    assert default_packs_dir() == work.resolve() / "projects"
     monkeypatch.setenv("NGW_PACKS_DIR", "/packs")
     assert default_packs_dir() == Path("/packs")
 
@@ -485,7 +494,7 @@ def test_serve_and_cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     monkeypatch.delenv("NGW_LINK_STORE", raising=False)
     assert main(["mcp", "--packs", str(PROJECTS)]) == 0
     assert main(["mcp", "--transport", "streamable-http"]) == 0
-    assert runs == [(PROJECTS, "stdio"), (Path("projects"), "streamable-http")]
+    assert runs == [(PROJECTS, "stdio"), (default_packs_dir(), "streamable-http")]
     monkeypatch.setenv("NGW_LINK_STORE", "not-s3")
     assert main(["mcp"]) == 1
     assert "must look like s3://" in capsys.readouterr().err

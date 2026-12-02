@@ -21,6 +21,9 @@ what a pack must hold, and where caching pays off.
 
 ## Workflow
 
+Packs live in [neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs). Work in a clone of it (its README covers setup);
+the commands below run there.
+
 ```bash
 uv run ngw project inspect --project-name OpenScope --subject 839909   # what DocDB holds (see onboarding.md)
 uv run ngw project init my_project --name "My project"
@@ -186,7 +189,8 @@ cases:
 
 A kit is the shared part of packs on one modality and pipeline: a `kit.yaml` with data-model sections
 (`variables`, `defaults`, `domains`, `assets`, `labels`, `coordinates`, `entities`, `tables`, `transforms`), plus
-`presets/`, `recipes/` and `reviews/`. Kits ship in `src/neuroglancer_workbench/kits/<name>/`.
+`presets/`, `recipes/` and `reviews/`. Kits live in the packs repo's `kits/<name>/`, beside `projects/`; `NGW_KITS_DIR` adds a
+folder searched first.
 
 - **Including:** `include: [aind.hcr]` in `project.yaml`. On load, each kit's sections merge under the pack's (the
   pack's entries win by name, then earlier kits over later ones; `variables` are combined; `coordinates` come from

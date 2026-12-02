@@ -14,7 +14,7 @@ from neuroglancer_workbench.cli import main
 from neuroglancer_workbench.engine import SourceError
 from neuroglancer_workbench.packs import load_pack
 
-PROJECTS = Path(__file__).parents[1] / "projects"
+PROJECTS = Path(__file__).parent / "packs" / "projects"
 
 
 def test_init_creates_valid_pack(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

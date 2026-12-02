@@ -76,7 +76,7 @@ docs = { requires-python = ">=3.12" }
 packages = ["src/neuroglancer_workbench"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "projects"]
+testpaths = ["tests"]
 addopts = [
     "--cov=src",
     "--cov-report=term-missing",
