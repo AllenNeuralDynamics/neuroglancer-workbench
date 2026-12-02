@@ -185,7 +185,8 @@ uv run ngw eval shots evals/results/<run>/results.jsonl --prefer haiku   # open 
 
 ## Link atlas
 
-`ngw atlas` indexes every SmartSPIM and HCR dataset that has a Neuroglancer view and draws them as a map, placed by
+`ngw atlas` indexes every SmartSPIM, HCR and exaSPIM dataset, MRI scan and CCF template that has (or can be given) a
+Neuroglancer view and draws them as a map, placed by
 metadata, scale, content and image features. Clicking a point opens its view. Design and features:
 [docs/atlas.md](docs/atlas.md).
 

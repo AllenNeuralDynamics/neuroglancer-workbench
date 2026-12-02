@@ -18,7 +18,7 @@ from neuroglancer_workbench.engine.sources import SourceError
 from neuroglancer_workbench.server import build_server
 from neuroglancer_workbench.viewtools import ViewError, find_layer, um_per_unit, um_to_position
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError
-from tests.test_atlas import MemorySource, ome_store
+from tests.test_atlas import MemorySource, nifti_file, ome_store
 from tests.test_workbench import PROJECTS, FakeViewer
 
 NG = "https://ng/"
@@ -506,6 +506,17 @@ def test_place_camera(wb: Workbench) -> None:
     zoomed["crossSectionScale"] = 7
     wb._place_camera(zoomed)
     assert zoomed["position"] and zoomed["crossSectionScale"] == 7
+    brain = state(position=False)
+    brain["layers"] = [{"type": "image", "source": "nifti://s3://b/brain.nii.gz"}]
+    wb.source.files["s3://b/brain.nii.gz"] = nifti_file(np.ones((2, 3, 4), dtype=np.uint16))
+    wb._place_camera(brain)
+    assert brain["position"][:3] == [1800.0, 3850.0, 1525.0]  # x, y in 0.5 µm units, z in 2 µm
+    assert brain["crossSectionScale"] == 0.5
+    junk = state(position=False)
+    junk["layers"] = [{"type": "image", "source": "nifti://s3://b/junk.nii"}]
+    wb.source.files["s3://b/junk.nii"] = b"junk"
+    wb._place_camera(junk)
+    assert "position" not in junk
     with pytest.raises(SourceError):
         wb.source.read_bytes("s3://b/missing.zarr/.zattrs")
 

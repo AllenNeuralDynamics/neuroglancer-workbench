@@ -20,14 +20,16 @@ from neuroglancer_workbench.engine import (
     HttpSource,
     View,
     default_cache_dir,
+    nifti,
     render_recipe,
 )
 from neuroglancer_workbench.engine.context import RenderContext
 from neuroglancer_workbench.engine.discovery import discover
+from neuroglancer_workbench.engine.nifti import NIFTI, NiftiError
 from neuroglancer_workbench.engine.sources import DataSource, SourceError
 from neuroglancer_workbench.engine.state import PANEL_PIXELS
 from neuroglancer_workbench.engine.zarr import extent_um
-from neuroglancer_workbench.packs import Pack, PackValidationError, discover_packs, load_pack
+from neuroglancer_workbench.packs import Pack, PackValidationError, cards, discover_packs, load_pack
 from neuroglancer_workbench.packs.templates import TemplateError
 from neuroglancer_workbench.review.session import default_review_dir
 from neuroglancer_workbench.review.tools import ReviewTools, has_review_layer
@@ -166,6 +168,38 @@ class Workbench(ReviewTools, ViewTools):
                 "recipes": len(pack.recipes),
             })
         return out
+
+    def project_cards(self) -> list[dict[str, Any]]:
+        """Summarise every valid pack for the app's Projects tab.
+
+        Returns
+        -------
+        list[dict]
+            One card per pack (see :func:`neuroglancer_workbench.packs.cards.card`); invalid
+            packs give ``{"id", "error"}``.
+        """
+        out = []
+        for root in discover_packs(self.packs_dir):
+            try:
+                out.append(cards.card(self.pack(root.name)))
+            except WorkbenchError as err:
+                out.append({"id": root.name, "error": str(err)})
+        return out
+
+    def project_sources(self, project: str) -> list[dict[str, str]]:
+        """Return a pack's files and what the assistant is told about it, for reading in full.
+
+        Parameters
+        ----------
+        project : str
+            Pack id.
+
+        Returns
+        -------
+        list[dict]
+            See :func:`neuroglancer_workbench.packs.cards.sources`.
+        """
+        return cards.sources(self.pack(project), self.describe_project(project))
 
     def describe_project(self, project: str) -> dict[str, Any]:
         """Describe what a project holds and which recipes it offers.
@@ -553,13 +587,17 @@ class Workbench(ReviewTools, ViewTools):
             if not isinstance(layer, dict) or layer.get("type") != "image":
                 continue
             url = layer_url(layer.get("source"))
-            if not url or ".zarr" not in url:
+            if not url or not (".zarr" in url or NIFTI.search(url)):
                 continue
             try:
-                bounds = extent_um(self.source, url.rstrip("/"))
+                if NIFTI.search(url):
+                    center, size = nifti.world_box_um(nifti.read_header(self.source, url))
+                    bounds = {a: (c - s / 2, c + s / 2) for a, c, s in zip("xyz", center, size)}
+                else:
+                    bounds = extent_um(self.source, url.rstrip("/"))
                 center = [(bounds[a][0] + bounds[a][1]) / 2 for a in ("x", "y", "z")]
                 state["position"] = um_to_position(state, center)
-            except (SourceError, KeyError, ViewError):
+            except (SourceError, KeyError, ViewError, NiftiError):
                 continue  # try the next image layer
             if not state.get("crossSectionScale"):
                 width = (bounds["x"][1] - bounds["x"][0]) / um_per_unit(state)
@@ -638,7 +676,7 @@ class Workbench(ReviewTools, ViewTools):
         query : str
             Words that must all appear (name, mouse, project, genotype, genes, injections).
         family : str or None
-            ``hcr`` or ``smartspim``.
+            ``hcr``, ``smartspim``, ``exaspim``, ``mri`` or ``template``.
         labelled : str or None
             Labelled class from the genotype, e.g. ``inhibitory``.
         latest_only : bool

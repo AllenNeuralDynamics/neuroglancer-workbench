@@ -11,7 +11,12 @@ Routes:
 - ``/atlas/…``: the atlas site built by ``ngw atlas build``.
 - ``GET /api/status``: viewer address (or why it is unavailable), atlas availability, and
   a summary of the current view.
-- ``POST /api/open`` ``{"url": …, "name": …}``: open a Neuroglancer link in the live viewer.
+- ``POST /api/open`` ``{"url": …, "name": …}``: open a Neuroglancer link in the live viewer
+  (also a bare ``s3://`` state pointer or the state JSON).
+- ``GET /api/export``: a link to the current view (short when ``NGW_LINK_STORE`` is set), its
+  length and the state JSON, for copying or downloading.
+- ``GET /api/projects``: a card per project pack (recipes, example calls and prompts, authors).
+- ``GET /api/projects/<id>/sources``: the pack's files and what the assistant is told about it.
 - ``GET /api/chat``: transcript, usage and settings of the chat.
 - ``POST /api/chat/send`` ``{"message": …, "context": {…}}``: run a chat turn; the reply
   streams back as server-sent events (see :mod:`neuroglancer_workbench.app.chat`).
@@ -34,9 +39,43 @@ from urllib.parse import unquote, urlparse
 from neuroglancer_workbench.app.atlas_page import DATA_FILE, render_page
 from neuroglancer_workbench.app.chat import ChatAgent
 from neuroglancer_workbench.atlas.query import AtlasError
+from neuroglancer_workbench.engine.state import state_url
 from neuroglancer_workbench.workbench import Workbench, WorkbenchError
 
 MAX_BODY = 1_000_000  # bytes; inline Neuroglancer links can be long, but not this long
+
+
+def as_link(text: str) -> str:
+    """Turn pasted text into a Neuroglancer link.
+
+    Parameters
+    ----------
+    text : str
+        A Neuroglancer link, a bare ``s3://``/``gs://``/``https://…json`` pointer to a state
+        file, or state JSON.
+
+    Returns
+    -------
+    str
+        A link ``open_link`` reads.
+
+    Raises
+    ------
+    WorkbenchError
+        If the text starts like JSON but doesn't parse.
+    """
+    text = text.strip()
+    if text.startswith("{"):
+        try:
+            return state_url(json.loads(text))
+        except ValueError as err:
+            raise WorkbenchError(f"that isn't valid state JSON: {err}") from None
+    pointer = text.startswith(("s3://", "gs://")) or (
+        text.startswith(("http://", "https://")) and "#" not in text and text.endswith(".json")
+    )
+    if pointer:
+        return state_url({}).split("#!", 1)[0] + "#!" + text
+    return text
 
 
 class AppServer:
@@ -166,7 +205,8 @@ class AppServer:
         Parameters
         ----------
         url : str
-            Neuroglancer link (inline state or pointer).
+            Neuroglancer link (inline state or pointer), a bare ``s3://``/``gs://`` pointer to a
+            state file, or the state JSON itself.
         name : str or None
             Dataset name, shown in the app's header.
 
@@ -175,10 +215,29 @@ class AppServer:
         dict
             ``viewer_url`` (or ``viewer_warning``) and the view ``summary``.
         """
+        url = as_link(url)
         result = self.workbench.open_link(url)
         self.current = {"name": name, "url": url}
         out = {k: result[k] for k in ("viewer_url", "viewer_warning") if k in result}
         return {**out, "summary": result["summary"]}
+
+    def export(self) -> dict[str, Any]:
+        """Return a link to the current view (with the user's edits) and its state.
+
+        Returns
+        -------
+        dict
+            ``url`` (short when a link store is configured), ``short``, ``warnings``,
+            ``chars`` (link length), ``name`` (for a file name) and ``state``.
+        """
+        shared = self.workbench.share()
+        name = (self.current or {}).get("name") or self.workbench.view_label() or "view"
+        return {
+            **shared,
+            "chars": len(shared["url"]),
+            "name": name,
+            "state": self.workbench.current_state(),
+        }
 
     def open_dataset(self, name: str) -> dict[str, Any]:
         """Open an atlas dataset's best view in the live viewer.
@@ -304,6 +363,19 @@ def _handler(app: AppServer) -> type[SimpleHTTPRequestHandler]:
                 self._html(page.read_bytes())
             elif path == "/api/status":
                 self._json(app.status())
+            elif path == "/api/projects":
+                self._json(app.workbench.project_cards())
+            elif path.startswith("/api/projects/") and path.endswith("/sources"):
+                project = unquote(path[len("/api/projects/") : -len("/sources")])
+                try:
+                    self._json(app.workbench.project_sources(project))
+                except WorkbenchError as err:
+                    self._json({"error": str(err)}, HTTPStatus.NOT_FOUND)
+            elif path == "/api/export":
+                try:
+                    self._json(app.export())
+                except WorkbenchError as err:
+                    self._json({"error": str(err)}, HTTPStatus.UNPROCESSABLE_ENTITY)
             elif path == "/api/chat":
                 self._json(app.chat.state())
             elif path.startswith("/atlas/") and app.has_atlas():

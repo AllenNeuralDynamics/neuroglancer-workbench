@@ -428,6 +428,11 @@ class ProjectSpec(StrictModel):
         What the project and its data are.
     owners : list[str]
         GitHub handles of the scientists who maintain the pack.
+    authors : list[str]
+        GitHub handles of whoever wrote and reviewed the pack's recipes (shown on its card in
+        the app); the owners when empty.
+    prompts : list[str]
+        Example requests to the app's assistant that use the pack's recipes.
     variables : list[str]
         Names templates may use besides discovery fields (e.g. ``round``, ``wavelength``).
     defaults : dict[str, str]
@@ -463,6 +468,8 @@ class ProjectSpec(StrictModel):
     name: str
     description: str
     owners: list[str] = []
+    authors: list[str] = []
+    prompts: list[str] = []
     variables: list[str] = []
     defaults: dict[str, str] = {}
     discovery: DiscoverySpec

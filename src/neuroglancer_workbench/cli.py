@@ -48,6 +48,8 @@ description: >
   TODO: what the project is and what data it holds. Run `ngw project inspect` on the
   project or its subjects and write down facts here, not guesses.
 owners: []
+authors: []              # GitHub handles of whoever wrote and reviewed the recipes
+prompts: []              # example requests to the assistant that use the recipes
 variables: []
 discovery:
   adapter: static        # TODO: ophys_mfish_catalog, aind_docdb or static

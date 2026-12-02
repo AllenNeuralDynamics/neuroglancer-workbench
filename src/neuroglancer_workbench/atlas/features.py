@@ -4,7 +4,7 @@ Blocks (see ``docs/atlas.md``):
 
 - **A, identity**: family, project, genotype class and driver, injections, age (from the catalog).
 - **B, scale**: voxel size, imaged extent, channels, layer kinds, labelled cells and spots.
-- **C, content**: SmartSPIM cell counts per CCF division; HCR genes probed.
+- **C, content**: SmartSPIM cell counts per CCF division; HCR genes probed; exaSPIM somas.
 - **D, appearance**: thumbnails and image features (``thumbs``), when requested.
 
 Everything read here is small: a few KB per asset, plus one byte range for HCR cell counts.
@@ -21,16 +21,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from neuroglancer_workbench.engine import nifti
 from neuroglancer_workbench.engine.sources import DataSource, SourceError, read_json
 from neuroglancer_workbench.engine.zarr import extent_um
 
 from . import thumbs
-from .links import Fetch, _genes, list_prefix
+from .links import FULL_VIEWS, Fetch, _genes, list_prefix
 from .store import FEATURES, collect, loads, parallel, read_rows
 
 VERSION = 1  # bump to recompute every asset's features
 RangeFetch = Callable[[str, int], bytes]
 ONTOLOGY_URL = "http://api.brain-map.org/api/v2/structure_graph_download/1.json"
+# exaSPIM soma tables, one row per detected soma; preferred first.
+SOMA_TABLES = ("soma_locations_ccf.csv", "merged_soma_locations.csv", "somas_locations_raw.csv")
 # CCF major divisions used for the SmartSPIM fingerprint, in display order.
 DIVISIONS = [
     "Isocortex", "OLF", "HPF", "CTXsp", "STR", "PAL", "TH", "HY",
@@ -241,6 +244,54 @@ def hcr_content(
     return out
 
 
+def exaspim_content(location: str, folders: list[str], source: DataSource) -> dict[str, Any]:
+    """Count an exaSPIM brain's detected somas.
+
+    Parameters
+    ----------
+    location : str
+        Asset prefix.
+    folders : list[str]
+        Top-level folders of the asset.
+    source : DataSource
+        Reads the soma table (about 0.5 MB).
+
+    Returns
+    -------
+    dict
+        ``n_cells``, or an empty dict without soma detection.
+    """
+    if "soma_detection" not in folders:
+        return {}
+    for table in SOMA_TABLES:
+        try:
+            text = source.read_bytes(f"{location}/soma_detection/{table}").decode(errors="replace")
+        except SourceError:
+            continue
+        return {"n_cells": max(sum(1 for line in text.splitlines() if line.strip()) - 1, 0)}
+    return {}
+
+
+def _extent(source: DataSource, url: str) -> list[float]:
+    """Return a store's or volume's physical size per space axis, in µm.
+
+    Parameters
+    ----------
+    source : DataSource
+        Reader.
+    url : str
+        OME-Zarr store or NIfTI volume.
+
+    Returns
+    -------
+    list[float]
+        Sizes.
+    """
+    if nifti.NIFTI.search(url):
+        return [round(v, 2) for v in nifti.world_box_um(nifti.read_header(source, url))[1]]
+    return [round(abs(b - a), 2) for a, b in extent_um(source, url).values()]
+
+
 def extract(
     asset: dict[str, Any],
     link: dict[str, Any] | None,
@@ -281,12 +332,12 @@ def extract(
     link = link or {}
     folders = list(loads(link.get("folders"), []))
     voxel = link.get("voxel_um")
-    sources = loads(link.get("image_sources"), []) or []
+    # Saved PLACE states end store URLs with "/"; older link rows still hold it.
+    sources = [[n, u.rstrip("/")] for n, u in loads(link.get("image_sources"), []) or []]
     extent = None
     if sources:
         try:
-            bounds = extent_um(source, sources[0][1])
-            extent = [round(abs(b - a), 2) for a, b in bounds.values()]
+            extent = _extent(source, sources[0][1])
         except (SourceError, KeyError, ValueError, TypeError) as err:
             row["errors"].append(f"extent: {err}")
     row.update(
@@ -307,11 +358,13 @@ def extract(
             )
         elif asset["family"] == "hcr":
             row.update(hcr_content(asset["location"], folders, source, fetch, tail or _tail))
+        elif asset["family"] == "exaspim":
+            row.update(exaspim_content(asset["location"], folders, source))
     except SourceError as err:
         row["errors"].append(f"content: {err}")
     row["log_cells"] = _log10(row.get("n_cells"))
     row["log_spots"] = _log10(row.get("n_spots"))
-    if thumb_dir is not None and sources and link.get("kind") in ("fused", "atlas"):
+    if thumb_dir is not None and sources and link.get("kind") in FULL_VIEWS:
         made: dict[str, Any] | None = None
         try:
             made = thumbs.make(asset["name"], sources, thumb_dir, source, chunks)
@@ -448,9 +501,7 @@ def update_features(
         if row is None or row.get("version") != VERSION or list(row.get("errors") or []):
             return True
         link = by_link.get(asset["name"]) or {}
-        wants_thumb = (
-            with_thumbs and link.get("kind") in ("fused", "atlas") and link.get("image_sources")
-        )
+        wants_thumb = with_thumbs and link.get("kind") in FULL_VIEWS and link.get("image_sources")
         return bool(wants_thumb and not row.get("thumb"))
 
     divisions = load_divisions(source) if any(a["family"] == "smartspim" for a in assets) else {}
