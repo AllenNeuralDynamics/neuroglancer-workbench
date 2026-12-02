@@ -16,7 +16,7 @@ it runs decides what works.
 
 **GitHub Pages (static, no chat).** It is private to AllenNeuralDynamics members, at
 https://ideal-adventure-kkpl54n.pages.github.io/ (also the repo's homepage).
-- **Build:** `.github/workflows/pages.yml` checks out neuroglancer-workbench-packs (secret `NGW_READ_TOKEN`) and
+- **Build:** `.github/workflows/pages.yml` checks out neuroglancer-workbench-packs (with a token from the org's release-bot GitHub App) and
   runs `ngw app --export _site --packs _packs/projects` on pushes to `dev` or `main`, on a `packs-updated` dispatch
   from the packs repo, or by hand, then deploys it. The `github-pages` environment allows both branches.
 - **Atlas:** read at runtime from `https://aind-scratch-data.s3.amazonaws.com/neuroglancer-workbench/atlas/`, so
