@@ -451,7 +451,22 @@ def _app(args: argparse.Namespace) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 1
     site = _atlas_dir(args.atlas) / "site"
-    app = AppServer(workbench, site, args.bind, args.port, chat=_chat(args, workbench))
+    if args.login:
+
+        def new_session() -> tuple[Workbench, Any]:
+            """Give a user who logs in their own workbench (and live viewer) and chat.
+
+            Returns
+            -------
+            tuple
+                The workbench and its chat agent.
+            """
+            mine = _session(args)
+            return mine, _chat(args, mine)
+
+        app = AppServer(workbench, site, args.bind, args.port, new_session=new_session)
+    else:
+        app = AppServer(workbench, site, args.bind, args.port, chat=_chat(args, workbench))
     print(f"workbench app: {app.url}", flush=True)
     app.serve_forever(open_browser=args.open)
     return 0
@@ -960,6 +975,12 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: $NGW_VIEWER_PUBLIC_URL)",
     )
     app.add_argument("--open", action="store_true", help="open the app in a browser")
+    app.add_argument(
+        "--login",
+        action="store_true",
+        help="shared server: ask each visitor for a name (no password) and give each their own "
+        "viewer and chat",
+    )
     app.add_argument(
         "--export",
         metavar="DIR",

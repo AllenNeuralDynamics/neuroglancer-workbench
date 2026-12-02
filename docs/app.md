@@ -46,6 +46,10 @@ flowchart LR
   | `GET /api/chat` | Transcript, per-turn stats, totals, settings |
   | `POST /api/chat/send` | Run a turn; events stream back as server-sent events |
   | `POST /api/chat/stop`, `/reset`, `/settings` | Stop the reply, start a new conversation, change key/model/budget |
+  | `GET /login`, `POST /api/login`, `/api/logout` | With `--login` only: the name form, logging in (sets the `ngw_user` cookie) and out |
+
+  With `--login`, every route except the atlas files and project cards needs the cookie (pages redirect to
+  `/login`, the API answers 401), and each name gets its own `Session` (workbench, live viewer, chat).
 
 - **`app/chat.py`** (`ChatAgent`) holds the conversation and runs turns on its own asyncio loop. A long-lived task
   owns the in-process MCP client, because its task group must be entered and exited in one task. Turns send
@@ -216,6 +220,8 @@ outside the local app (in the browser, or a shared server for the org) are in [d
 - **Screenshots** need a browser showing the viewer: the app's Viewer tab, or `ngw shot` for headless checks.
 - **Server-side state:** the API key, conversation and totals live in the app process and reset when it restarts.
   Browser-remembered keys are re-sent on load.
-- **Single user:** one turn runs at a time; a second send while a reply runs gets HTTP 409.
+- **One turn per session:** a second send while a reply runs gets HTTP 409. Without `--login` everyone on the
+  app shares one session; with it, each name has its own. Login names aren't verified, and idle sessions stay
+  until a restart.
 - **Atlas limits:** spot counts per gene come from the atlas (HCR rounds with unmixing summaries only). Datasets
   without fused volumes open with their QC (tile) views.

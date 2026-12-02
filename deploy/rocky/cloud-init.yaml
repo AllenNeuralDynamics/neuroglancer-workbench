@@ -8,7 +8,8 @@
 # No secrets go in this file. After the first boot:
 #   1. sudo /opt/ngw/new_deploy_keys.sh, then add each printed key to its repo (Settings > Deploy keys, read-only).
 #      (Or put GITHUB_TOKEN in /etc/ngw/ngw.env instead.)
-#   2. Optional: ANTHROPIC_API_KEY in /etc/ngw/ngw.env (or users paste their key in the app's chat settings).
+#   2. Optional: a team ANTHROPIC_API_KEY in /etc/ngw/ngw.env, or users paste their own in the chat settings.
+#      Each colleague logs in by name (no password) and gets their own viewer, chat and key.
 #   3. sudo systemctl restart ngw-app; open http://<VM_IP>:8080
 # Until the repos can be read, the service fails and retries every minute (journalctl -u ngw-app).
 
@@ -139,7 +140,7 @@ write_files:
       # The first start clones, installs and downloads the atlas (about 400 MB).
       ExecStartPre=/opt/ngw/update.sh
       TimeoutStartSec=45min
-      ExecStart=/usr/local/bin/uv run --no-sync ngw app --bind 127.0.0.1 --port 8771 --viewer-port 8772 \
+      ExecStart=/usr/local/bin/uv run --no-sync ngw app --login --bind 127.0.0.1 --port 8771 --viewer-port 8772 \
         --packs /opt/ngw/neuroglancer-workbench-packs/projects --atlas /opt/ngw/cache/ngw-atlas
       Restart=always
       RestartSec=60
