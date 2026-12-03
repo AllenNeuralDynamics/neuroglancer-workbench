@@ -1,6 +1,7 @@
 # QC review: product direction and design
 
-Status: proposal, 2026-12-03. Tracking: #34 (part of #3).
+Status: proposal, 2026-12-03. Tracking: #34 (part of #3). The triage engine lives in its own repo,
+[aind-qc-assist](https://github.com/AllenNeuralDynamics/aind-qc-assist) (see [Where the parts live](#where-the-parts-live)).
 
 The workbench is a good viewer people *can* open. To be adopted across AIND it should sit in a workflow people
 *must* do: deciding whether a processed imaging asset is good enough to use. This doc ranks the candidate features,
@@ -34,6 +35,19 @@ and `tags`, and `CurationMetric` for labels. The org's `aind-qc-portal` lists QC
 with both rather than compete: the portal lists, the workbench is where people look and decide. **The pilot does
 not write `quality_control.json`**; it keeps its records on scratch until the workflow is tested (see
 [Rollout](#rollout)).
+
+## Where the parts live
+
+The triage runs offline and writes files; the app reads them and records people's verdicts. They share no code,
+only a record format, so the engine is its own product, usable without the workbench (e.g. by the QC portal).
+
+| Repo | Owns |
+|---|---|
+| [aind-qc-assist](https://github.com/AllenNeuralDynamics/aind-qc-assist) | Checks (units, evidence rendering, rules, rubrics, LLM judge), reference sets and calibration, the run [record format](https://github.com/AllenNeuralDynamics/aind-qc-assist/blob/main/docs/record-format.md), the overnight capsule |
+| neuroglancer-workbench (this) | The Review tab: reads runs, shows the board, saves reviews |
+| neuroglancer-workbench-packs | Drill-down recipes, e.g. `seam_overlap` in the `aind.hcr` kit |
+
+Each run's `manifest.json` has a `schema_version`; a small sample run is used in both repos' tests.
 
 ## The workflow
 
@@ -119,22 +133,20 @@ For a typical asset that is a few dozen decisions, minutes rather than an hour o
 
 ## Records on scratch (pilot)
 
+Runs follow aind-qc-assist's [record format](https://github.com/AllenNeuralDynamics/aind-qc-assist/blob/main/docs/record-format.md):
+
 ```
-s3://aind-scratch-data/neuroglancer-workbench/qc/<asset>/<check>/<run>/
-  manifest.json      check, kit version, channel, z-samples, transforms used, model, rubric version
-  units.parquet      unit id, seam, round, tile ids, positions, metrics, rule verdict
-  crops/<unit>.png   the strip judged
-  llm.jsonl          per unit: category, confidence, reason, model, tokens
-  reviews/<user>.jsonl  per decision: unit, category, note, time
+s3://aind-scratch-data/aind-qc-assist/runs/<asset>/<check>/<run_id>/
+  manifest.json  units.parquet  judgments.jsonl  evidence/<unit>.png  reviews/<reviewer>.jsonl
 ```
 
-The pilot keeps reviews in the app's cache and uploads them through the capsule. Writing from the VM needs scratch
-credentials, which is an open question below. The final verdict per unit is the latest human decision, else the
-LLM's.
+The app appends to `reviews/` and never edits the rest. The final verdict per unit is the latest review covering
+it, else the judge's, else the rule's. Writing from the VM needs scratch credentials (open question below); until
+then the app keeps reviews in its cache and a capsule uploads them.
 
-## QC checks as kit content
+## Checks
 
-Seams are the first instance of a general **check**, declared in a kit so other modalities can add theirs:
+Seams are the first instance of a general **check**, defined in aind-qc-assist; the drill-down recipe is kit content:
 
 | Part | Seams (aind.hcr) | Later examples |
 |---|---|---|
@@ -142,7 +154,7 @@ Seams are the first instance of a general **check**, declared in a kit so other 
 | Renderer | Red/green overlap strip | Checkerboard, mask outline over image |
 | Rules | Foreground fraction, SNR | Cell density bounds |
 | Rubric | What aligned and misaligned seams look like, with example crops | Per check |
-| Recipe | `seam_overlap` | Per check |
+| Recipe (packs repo) | `seam_overlap` | Per check |
 | Metrics | Correlation, solve displacement | Registration residuals |
 
 ## Human labels and calibration
