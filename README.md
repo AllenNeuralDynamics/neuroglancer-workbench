@@ -22,6 +22,65 @@ the same recipes.
 > review, the MCP server, the `ngw` CLI and the agent eval harness work. Tracking: #3. Successor to
 > [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
+## Install
+
+Both routes need [uv](https://docs.astral.sh/uv/) and GitHub access to AllenNeuralDynamics. On Windows, run
+`git config --global core.longpaths true` once (deep test fixture paths).
+
+### 1. MCP server only (no clone)
+
+For using the workbench from a coding agent (VS Code Copilot, Claude Code, any MCP client).
+
+- **You get:** the agent tools. Open, edit and share Neuroglancer views, run project recipes, search DocDB, region
+  reviews.
+- **Missing:** the app and its chat, atlas search (needs a locally built atlas), and the dev tools (tests, evals).
+- **Project recipes** need the packs: `git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs`
+  and set `NGW_PACKS_DIR` to its `projects/` folder. Without them, no projects are listed.
+
+**VS Code:** *MCP: Open User Configuration*, then add:
+
+```json
+{
+  "servers": {
+    "neuroglancer-workbench": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@main", "ngw", "mcp"],
+      "env": { "NGW_PACKS_DIR": "C:/path/to/neuroglancer-workbench-packs/projects" }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add neuroglancer-workbench --scope user -e NGW_PACKS_DIR=/path/to/neuroglancer-workbench-packs/projects \
+  -- uvx --from "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@main" ngw mcp
+```
+
+The first start takes about 30 s. Replace `@main` with a [tag](https://github.com/AllenNeuralDynamics/neuroglancer-workbench/tags)
+to pin a version.
+
+### 2. Full clone
+
+For everything: the app, the atlas, pack authoring and development.
+
+```bash
+git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench
+git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs   # beside it; found automatically
+cd neuroglancer-workbench
+uv sync --all-extras
+uv run ngw app --open
+```
+
+- **You get:** everything in route 1, plus
+  - the [app](#workbench-app) (viewer, atlas and projects tabs, and the chat);
+  - the [link atlas](#link-atlas);
+  - recipes from notebooks and the CLI;
+  - [contract tests](#contract-tests) and [agent evals](#agent-evals).
+- **MCP:** VS Code and Claude Code pick up the server from [`.mcp.json`](.mcp.json) automatically.
+
 ## Tour
 
 ![Overview: a/ND data and project packs go into the workbench (atlas, assistant, recipes); scientists ask in plain language and coding agents use the same tools through the MCP server; the workbench builds a live 3D view you can share](docs/media/overview.png)
@@ -142,49 +201,9 @@ From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1
 
 `ngw mcp` serves the workbench to coding agents over MCP (stdio).
 
-### Install without cloning
-
-You need [uv](https://docs.astral.sh/uv/) and git access to the AllenNeuralDynamics org. `uvx` installs the server
-straight from GitHub; the first start takes about 30 s, later starts a few seconds.
-
-1. On Windows, allow long paths once (the repository has deep test fixtures): `git config --global core.longpaths true`.
-2. For project recipes, clone the packs:
-   `git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs`. Without them the server still
-   runs (links, views, atlas), but lists no projects.
-3. Register the server, pointing `NGW_PACKS_DIR` at the clone's `projects/` folder.
-
-**VS Code (Copilot):** *MCP: Open User Configuration*, then add:
-
-```json
-{
-  "servers": {
-    "neuroglancer-workbench": {
-      "type": "stdio",
-      "command": "uvx",
-      "args": ["--from", "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@v0.1.1", "ngw", "mcp"],
-      "env": { "NGW_PACKS_DIR": "C:/path/to/neuroglancer-workbench-packs/projects" }
-    }
-  }
-}
-```
-
-**Claude Code:**
-
-```bash
-claude mcp add neuroglancer-workbench --scope user -e NGW_PACKS_DIR=/path/to/neuroglancer-workbench-packs/projects \
-  -- uvx --from "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@v0.1.1" ngw mcp
-```
-
-Other MCP clients take the same command and arguments. To update, change the tag (see
-[releases](https://github.com/AllenNeuralDynamics/neuroglancer-workbench/tags)); `@main` follows the latest. Add
-`--app` after `mcp` to also open the workbench app on the agent's viewer.
-
-### From a clone
-
-VS Code (Copilot) and Claude Code both register the server from [`.mcp.json`](.mcp.json) at the repository root,
-which runs
-`uv run --extra mcp --extra live --extra s3 python -m neuroglancer_workbench.cli mcp` (the same as `ngw mcp`; going through `python -m` keeps Windows from locking `ngw.exe`, which would block `uv sync` while the server runs).
-The server runs from the repository root: `uv` finds the project there, and packs are read from `NGW_PACKS_DIR`,
+Install: [route 1](#1-mcp-server-only-no-clone) (no clone) or [route 2](#2-full-clone) (from a clone, via
+[`.mcp.json`](.mcp.json), which runs `uv run --extra mcp --extra live --extra s3 python -m neuroglancer_workbench.cli mcp`;
+`python -m` keeps Windows from locking `ngw.exe` while the server runs). Packs are read from `NGW_PACKS_DIR`,
 `./projects`, or a `neuroglancer-workbench-packs` checkout beside this one.
 
 ### Tools
@@ -331,14 +350,6 @@ server: [docs/deployment.md](docs/deployment.md).
 
 With `ngw mcp --app`, views the agent builds (`run_recipe`, `open_link`) appear in the app's Viewer tab, and
 datasets picked in the atlas are what `get_view` and `screenshot` see. The app's address is printed to stderr.
-
-## Installation
-
-If you choose to clone the repository, you can install the package by running the following command from the root directory of the repository:
-
-```bash
-uv sync
-```
 
 ## Development
 Please test your changes using linting and testing:
