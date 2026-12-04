@@ -140,11 +140,54 @@ From Python, `LiveViewer().show(view.state)`, `.summary()`, `.screenshot(size=(1
 
 ## MCP server (coding agents)
 
-`ngw mcp` serves the workbench to coding agents over MCP (stdio). VS Code (Copilot) and Claude Code both register
-it from [`.mcp.json`](.mcp.json) at the repository root, which runs
+`ngw mcp` serves the workbench to coding agents over MCP (stdio).
+
+### Install without cloning
+
+You need [uv](https://docs.astral.sh/uv/) and git access to the AllenNeuralDynamics org. `uvx` installs the server
+straight from GitHub; the first start takes about 30 s, later starts a few seconds.
+
+1. On Windows, allow long paths once (the repository has deep test fixtures): `git config --global core.longpaths true`.
+2. For project recipes, clone the packs:
+   `git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs`. Without them the server still
+   runs (links, views, atlas), but lists no projects.
+3. Register the server, pointing `NGW_PACKS_DIR` at the clone's `projects/` folder.
+
+**VS Code (Copilot):** *MCP: Open User Configuration*, then add:
+
+```json
+{
+  "servers": {
+    "neuroglancer-workbench": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@v0.1.1", "ngw", "mcp"],
+      "env": { "NGW_PACKS_DIR": "C:/path/to/neuroglancer-workbench-packs/projects" }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add neuroglancer-workbench --scope user -e NGW_PACKS_DIR=/path/to/neuroglancer-workbench-packs/projects \
+  -- uvx --from "neuroglancer-workbench[mcp,live,s3] @ git+https://github.com/AllenNeuralDynamics/neuroglancer-workbench@v0.1.1" ngw mcp
+```
+
+Other MCP clients take the same command and arguments. To update, change the tag (see
+[releases](https://github.com/AllenNeuralDynamics/neuroglancer-workbench/tags)); `@main` follows the latest. Add
+`--app` after `mcp` to also open the workbench app on the agent's viewer.
+
+### From a clone
+
+VS Code (Copilot) and Claude Code both register the server from [`.mcp.json`](.mcp.json) at the repository root,
+which runs
 `uv run --extra mcp --extra live --extra s3 python -m neuroglancer_workbench.cli mcp` (the same as `ngw mcp`; going through `python -m` keeps Windows from locking `ngw.exe`, which would block `uv sync` while the server runs).
-The server runs from the repository root: `uv` finds the project there, and packs are read from `./projects`
-(or `NGW_PACKS_DIR`).
+The server runs from the repository root: `uv` finds the project there, and packs are read from `NGW_PACKS_DIR`,
+`./projects`, or a `neuroglancer-workbench-packs` checkout beside this one.
+
+### Tools
 
 | Tool | What it does |
 |---|---|
