@@ -24,17 +24,22 @@ the same recipes.
 
 ## Install
 
-Both routes need [uv](https://docs.astral.sh/uv/) and GitHub access to AllenNeuralDynamics. On Windows, run
-`git config --global core.longpaths true` once (deep test fixture paths).
+Both routes need [uv](https://docs.astral.sh/uv/). On Windows, run `git config --global core.longpaths true` once
+(deep test fixture paths).
+
+> **Best with Neural Dynamics org access.** The workbench is public; the project packs
+> ([neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs)) are private
+> to the AllenNeuralDynamics GitHub org. Without them you still get views, links, sharing, DocDB search and the
+> app, but not the project recipes ("Pvalb cells in round 1") that make the workbench most useful.
 
 ### 1. MCP server only (no clone)
 
 For using the workbench from a coding agent (VS Code Copilot, Claude Code, any MCP client).
 
-- **You get:** the agent tools. Open, edit and share Neuroglancer views, run project recipes, search DocDB, region
-  reviews.
+- **You get:** the agent tools. Open, edit and share Neuroglancer views, search DocDB, region reviews, and (with the
+  packs) project recipes.
 - **Missing:** the app and its chat, atlas search (needs a locally built atlas), and the dev tools (tests, evals).
-- **Project recipes** need the packs: `git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs`
+- **Project recipes** (org access): `git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs`
   and set `NGW_PACKS_DIR` to its `projects/` folder. Without them, no projects are listed.
 
 **VS Code:** *MCP: Open User Configuration*, then add:
@@ -68,7 +73,7 @@ For everything: the app, the atlas, pack authoring and development.
 
 ```bash
 git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench
-git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs   # beside it; found automatically
+git clone https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs   # org access; beside it, found automatically
 cd neuroglancer-workbench
 uv sync --all-extras
 uv run ngw app --open
