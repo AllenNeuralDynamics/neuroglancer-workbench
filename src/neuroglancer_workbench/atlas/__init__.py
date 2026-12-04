@@ -1,4 +1,4 @@
-"""The link atlas: an index of AIND datasets with Neuroglancer views, placed by their features.
+"""The link atlas: an index of a/ND datasets with Neuroglancer views, placed by their features.
 
 Stages, each writing a Parquet table under ``<cache>/ngw-atlas/``:
 

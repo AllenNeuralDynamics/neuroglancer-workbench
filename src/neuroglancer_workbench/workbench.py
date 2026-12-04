@@ -768,7 +768,7 @@ class Workbench(ReviewTools, ViewTools):
         return ran_with.get("dataset") or ran_with.get("recipe")
 
     def find_assets(self, **filters: Any) -> dict[str, Any]:  # noqa: ANN401
-        """Look up AIND data assets in DocDB (any modality, with or without views).
+        """Look up a/ND data assets in DocDB (any modality, with or without views).
 
         Parameters
         ----------

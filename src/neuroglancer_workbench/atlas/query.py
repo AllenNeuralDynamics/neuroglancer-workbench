@@ -293,7 +293,7 @@ def find_assets(
     limit: int = 20,
     post: Poster | None = None,
 ) -> dict[str, Any]:
-    """Look up AIND data assets in DocDB (all modalities, with or without views).
+    """Look up a/ND data assets in DocDB (all modalities, with or without views).
 
     Parameters
     ----------

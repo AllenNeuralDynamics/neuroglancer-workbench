@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "neuroglancer-workbench"
-description = "AIND-aware Neuroglancer toolkit: project packs of view recipes, driven by MCP agents, notebooks and a light in-app agent"
+description = "Neuroglancer toolkit for Neural Dynamics (a/ND) data: project packs of view recipes, driven by MCP agents, notebooks and a light in-app agent"
 license = "MIT"
 requires-python = ">=3.11,<3.14"
 authors = [

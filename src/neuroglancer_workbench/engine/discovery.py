@@ -71,7 +71,7 @@ def aind_docdb(source: DataSource, spec: DiscoverySpec, key: str) -> dict[str, A
     - ``number_by`` (optional): a named group. Matches are grouped by it, numbered in
       ascending order and labelled with ``label`` (default ``"{n}"``, e.g. ``"R{n}"``), so
       the field becomes ``{label: name}``. Without it the field is the single chosen name.
-    - Within a group (or overall), the name that sorts last wins: for AIND names, the latest
+    - Within a group (or overall), the name that sorts last wins: for a/ND names, the latest
       processing. ``options.pin`` (field -> name, or field -> {label: name}) overrides a
       choice, and also supplies assets DocDB doesn't index.
     - A dotted field name (``derived_assets.hcr_release``) sets a nested key.

@@ -1,4 +1,4 @@
-"""AIND DocDB: the metadata index of every data asset (one ``metadata.nd.json`` per asset).
+"""a/ND DocDB: the metadata index of every data asset (one ``metadata.nd.json`` per asset).
 
 DocDB is read through its public REST API, which needs no credentials. Records hold the asset
 ``name``, its ``location`` (S3 prefix) and the metadata files (``data_description``,
@@ -168,7 +168,7 @@ def aggregate(
 
 
 def parse_name(name: str) -> dict[str, str] | None:
-    """Split an AIND asset name into platform, subject, acquisition and processing parts.
+    """Split an a/ND asset name into platform, subject, acquisition and processing parts.
 
     Parameters
     ----------

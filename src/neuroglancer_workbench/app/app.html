@@ -263,7 +263,7 @@ const SUGGESTIONS = [
   "Open the newest SmartSPIM brain with a Sst driver",
   "Set the 488 channel contrast to 0–600 and hide the 405 channel",
   "Zoom to a 300 µm field of view and drop a point annotation at the centre",
-  "What AIND assets exist for mouse 800792?",
+  "What a/ND assets exist for mouse 800792?",
 ];
 const OPENS = new Set(["open_dataset", "open_link", "run_recipe", "start_review"]);
 
@@ -623,7 +623,7 @@ function renderLog() {
   if (!chat.transcript.length) {
     const key = chat.settings.key_set ? "" : `<p class="err" style="color:var(--text)">Add an Anthropic API key in settings (⚙) to start.</p>`;
     log.innerHTML = `<div class="hello"><h3>Ask about datasets or change the view</h3>` +
-      `<p>The assistant can search AIND datasets and assets, open them here, and adjust the viewer: contrast, colours, ` +
+      `<p>The assistant can search a/ND datasets and assets, open them here, and adjust the viewer: contrast, colours, ` +
       `position and zoom, annotations, segments, layers.</p>${key}` + SUGGESTIONS.map(s => `<button class="sugg">${esc(s)}</button>`).join("") + `</div>`;
     return;
   }

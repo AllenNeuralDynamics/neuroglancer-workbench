@@ -12,7 +12,7 @@
 
 ![Pick an HCR dataset in the atlas, open it, and ask the assistant to show its cells by ROI quality](docs/media/hero.gif)
 
-AIND-aware Neuroglancer toolkit. Each project describes its data once, in a tested **project pack**. The pack's
+Neuroglancer toolkit for Neural Dynamics (a/ND) data. Each project describes its data once, in a tested **project pack**. The pack's
 **view recipes** then turn a one-line request ("cell 74330 in R3", "this cell across all rounds") into a correct,
 consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and the app's own chat assistant all drive
 the same recipes.
@@ -104,7 +104,7 @@ the Pvalb and Sst cells of P3 mouse 839909 with a pack recipe, then zooms to 300
 
 ![P3 mouse 839909, R1: Pvalb and Sst cells as masks](docs/media/segmentation.png)
 
-**Atlas of AIND datasets.** About 5,800 AIND assets with Neuroglancer views, from DocDB and S3, mapped by
+**Atlas of a/ND datasets.** About 5,800 a/ND assets with Neuroglancer views, from DocDB and S3, mapped by
 metadata, scale and appearance. Click a point for its thumbnail, metadata and every view; *Open in viewer* loads it in
 the live viewer. The *scale* layout places each dataset by voxel size and imaged volume, from synapses to whole
 brains. See [docs/atlas.md](docs/atlas.md).
@@ -157,7 +157,7 @@ HCR data model, presets and recipes come from the `aind.hcr` kit
 ([`kits/aind_hcr`](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/tree/main/kits/aind_hcr)), which other HCR
 projects include too. [`projects/p3`](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs/tree/main/projects/p3) (OpenScope P3, mouse 839909) includes the same kit and adds
 cell types, gene counts and ophys matches from the project's public HCR release (`cell_types`, `type_query`).
-To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (AIND metadata, what a pack holds,
+To onboard another project, start with [docs/onboarding.md](docs/onboarding.md) (a/ND metadata, what a pack holds,
 caching), then [docs/authoring-packs.md](docs/authoring-packs.md) for the file format.
 
 ```bash
@@ -334,8 +334,7 @@ uv run ngw app --export _site                # static site (Atlas, Projects, pub
 ```
 
 A static build (no chat; links open in the public viewer) is published to GitHub Pages on pushes to `dev` and `main`;
-see [Static site](docs/app.md#static-site-github-pages). Where each part can run, and the plan for a shared org
-server: [docs/deployment.md](docs/deployment.md).
+see [Static site](docs/app.md#static-site-github-pages).
 
 **The assistant** is Claude (haiku by default) driving the same MCP tools coding agents use, in-process:
 - **Datasets:** `find_datasets` / `similar_datasets` / `open_dataset` over the link atlas; `find_assets` over DocDB

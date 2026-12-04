@@ -1,7 +1,7 @@
 # Authoring a project pack
 
 This guide is for **scientists** writing a pack for their project, and for the **coding agent** helping them. Point
-your agent at this file and at the pack's `CONTEXT.md`. Start with [onboarding.md](onboarding.md): AIND metadata,
+your agent at this file and at the pack's `CONTEXT.md`. Start with [onboarding.md](onboarding.md): a/ND metadata,
 what a pack must hold, and where caching pays off.
 
 ## Principles
@@ -51,7 +51,7 @@ Then open a PR and ask a project scientist to review it.
 | `variables` | Names templates may use besides discovery fields (e.g. `round`, `wavelength`) |
 | `defaults` | Default values for variables (e.g. `wavelength: "405"` for grid lookups) |
 | `discovery` | `adapter` (how datasets are enumerated: `ophys_mfish_catalog`, `aind_docdb` or `static`), `key` (the dataset parameter, e.g. `mouse`), `fields` (record fields templates may use), `options` (adapter settings, e.g. `url` or `static` `records`). `aind_docdb` options: `fields` maps each record field to `{pattern, number_by, label}` (a regex over the subject's DocDB asset names, `{key}` = subject; with `number_by` a named group, matches are numbered in order, e.g. `label: "R{n}"`; the name that sorts last, i.e. the newest processing, wins), `pin` (field → name, or field → {label: name}; also covers assets DocDB doesn't index) and `filter` (an extra DocDB filter, combined with the subject). A dotted field name (`derived_assets.hcr_release`) sets a nested key |
-| `aind` | `project_names` (DocDB `data_description.project_name`), `subjects`, `modalities`: where the project sits in AIND metadata; `ngw project inspect --pack <id>` rereads it |
+| `aind` | `project_names` (DocDB `data_description.project_name`), `subjects`, `modalities`: where the project sits in a/ND metadata; `ngw project inspect --pack <id>` rereads it |
 | `include` | Modality kits to take, e.g. `[aind.hcr]`, or `{kit, recipes}` to take only some recipes. See [Kits](#kits) |
 | `domains` | Variable → where its values come from, so recipes can say "all rounds" or "all channels": `{discovery: <field>}` (keys of a record field) or `{asset: <json asset>, json_path}` (keys of a JSON object) |
 | `assets` | Name → `{path, kind, format, voxel_size or grid, description}`; a bare string is shorthand for `{path: ...}`. `kind` is one of `image`, `segmentation`, `annotation`, `json`, `table`, `other`. Use `grid: {asset, level}` when a store has no OME metadata and its spacing varies by dataset ("same grid as level N of that asset") |

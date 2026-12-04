@@ -1,6 +1,6 @@
 # Link atlas
 
-The link atlas indexes AIND datasets that have Neuroglancer views and draws them as a map. Each point is a
+The link atlas indexes a/ND datasets that have Neuroglancer views and draws them as a map. Each point is a
 dataset (one asset), placed by its features. Hovering shows a thumbnail and the key facts; clicking lists every
 view of the dataset and opens the best one in Neuroglancer.
 
