@@ -3,6 +3,6 @@ message: "If you use this software, please cite it as below."
 authors:
 - given-names: "Neural Dynamics accelerator at the Allen Institute"
 title: "neuroglancer-workbench"
-version: "v0.0.0"
-date-released: 2026-11-25
+version: "v0.0.1"
+date-released: 2026-11-26
 url: "https://github.com/AllenNeuralDynamics/neuroglancer-workbench"
