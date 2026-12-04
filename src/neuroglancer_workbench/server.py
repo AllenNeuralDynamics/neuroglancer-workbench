@@ -16,7 +16,8 @@ from .viewtools import ViewError
 from .workbench import Workbench, WorkbenchError
 
 INSTRUCTIONS = """\
-Neuroglancer workbench: opens curated views of AIND imaging datasets in Neuroglancer.
+Neuroglancer workbench: opens curated views of Neural Dynamics (a/ND) imaging datasets in
+Neuroglancer.
 
 Each project (pack) defines its datasets, display presets and view recipes. Typical flow:
 1. Pick a project and recipe from the catalog below (describe_project has full details).
@@ -27,7 +28,7 @@ Each project (pack) defines its datasets, display presets and view recipes. Typi
 5. For quality reviews: start_review, then the user draws regions (or mark_region for
    "mark this view"); label_regions, review_summary, export_review, cells_in_regions.
 
-Beyond the packs: find_datasets / similar_datasets / open_dataset browse every AIND dataset
+Beyond the packs: find_datasets / similar_datasets / open_dataset browse every a/ND dataset
 with a Neuroglancer view (SmartSPIM and exaSPIM brains, HCR rounds, MRI scans, CCF templates);
 find_assets searches DocDB for any asset. To adjust the open view use set_view (go to [x, y, z]
 µm, zoom, layout), set_layer
@@ -395,7 +396,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         limit: int = 10,
         sort_by: str | None = None,
     ) -> dict[str, Any]:
-        """Search AIND datasets that have Neuroglancer views (the link atlas).
+        """Search a/ND datasets that have Neuroglancer views (the link atlas).
 
         query: words that must all match name, mouse id, project, genotype, genes,
         injections. family: hcr | smartspim | exaspim | mri | template. labelled (cells
@@ -427,7 +428,7 @@ def build_server(workbench: Workbench) -> Any:  # noqa: ANN401, C901
         data_level: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
-        """Look up any AIND data asset in DocDB (all modalities; raw or derived), newest first.
+        """Look up any a/ND data asset in DocDB (all modalities; raw or derived), newest first.
 
         Returns counts by_modality and by_level over all matches plus the first `limit`
         assets. modality abbreviations: SPIM, pophys, ecephys, behavior, fib, EM, MRI, ...

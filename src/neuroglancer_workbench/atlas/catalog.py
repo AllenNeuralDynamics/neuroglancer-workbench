@@ -159,7 +159,7 @@ def _age_days(date_of_birth: Any, acquired: str) -> int | None:  # noqa: ANN401
 def name_parts(name: str, modalities: list[str]) -> dict[str, str] | None:
     """Split an asset name into platform, subject, acquisition and processing time.
 
-    Besides the AIND convention (``<platform>_<subject>_<acquired>…``), accepts processed
+    Besides the a/ND convention (``<platform>_<subject>_<acquired>…``), accepts processed
     names without a platform (MRI, which then takes the first modality) and labelled
     resources such as ``KimLab-DevCCF-v1_<time>`` (the label is the platform, with no subject).
 

@@ -396,7 +396,7 @@ class EntitySpec(StrictModel):
 
 
 class AindSpec(StrictModel):
-    """The project's place in AIND metadata.
+    """The project's place in a/ND metadata.
 
     Attributes
     ----------
@@ -456,7 +456,7 @@ class ProjectSpec(StrictModel):
     transforms : dict[str, TransformSpec]
         Spatial transforms.
     aind : AindSpec
-        Where the project sits in AIND's metadata (DocDB project names, subjects), for
+        Where the project sits in a/ND's metadata (DocDB project names, subjects), for
         ``ngw project inspect --pack``.
     include : list
         Modality kits whose data model, presets, recipes and review schemas the pack takes
