@@ -143,3 +143,6 @@ evals/results/
 
 # README media recordings (scripts/readme_media.py)
 docs/media/raw/
+
+# Local-only design notes
+docs/local/
