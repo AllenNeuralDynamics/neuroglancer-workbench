@@ -1,7 +1,7 @@
 # Agent guide: neuroglancer-workbench
 
-The design is in [docs/proposal.md](docs/proposal.md); read it before changing architecture. To write or edit a
-project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
+The design notes are local-only (`docs/local/proposal.md`, gitignored); read them before changing architecture if
+present. To write or edit a project pack, follow [docs/authoring-packs.md](docs/authoring-packs.md).
 
 ## Layout
 
