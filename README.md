@@ -23,6 +23,8 @@ the same recipes.
 
 ## Tour
 
+![Overview: AIND data and project packs go into the workbench (atlas, assistant, recipes), which builds a live 3D view you can share](docs/media/overview.png)
+
 ```bash
 uv run ngw app --open    # Viewer, Atlas and Projects tabs, with the chat (add an Anthropic key in its settings)
 ```
