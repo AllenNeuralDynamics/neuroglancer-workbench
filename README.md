@@ -1,5 +1,7 @@
 # neuroglancer-workbench
 
+*Neural Dynamics data to shareable 3D views the easy(ish) way.*
+
 ![Version](https://img.shields.io/badge/version-0.0.0-black)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 ![Interrogate](https://img.shields.io/badge/interrogate-100.0%25-brightgreen)
@@ -23,7 +25,7 @@ the same recipes.
 
 ## Tour
 
-![Overview: AIND data and project packs go into the workbench (atlas, assistant, recipes), which builds a live 3D view you can share](docs/media/overview.png)
+![Overview: a/ND data and project packs go into the workbench (atlas, assistant, recipes); scientists ask in plain language and coding agents use the same tools through the MCP server; the workbench builds a live 3D view you can share](docs/media/overview.png)
 
 ```bash
 uv run ngw app --open    # Viewer, Atlas and Projects tabs, with the chat (add an Anthropic key in its settings)
