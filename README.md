@@ -19,8 +19,7 @@ the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
 > checked in the browser on real HCR data), tier-1 and tier-2 contract tests, short links, the live viewer, region
-> review, the MCP server, the `ngw` CLI and the agent eval harness work. Design:
-> [docs/proposal.md](docs/proposal.md). Tracking: #3. Successor to
+> review, the MCP server, the `ngw` CLI and the agent eval harness work. Tracking: #3. Successor to
 > [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
 
 ## Tour
