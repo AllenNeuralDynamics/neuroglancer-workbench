@@ -8,10 +8,11 @@
 ![Python](https://img.shields.io/badge/python->=3.11,<=3.13-blue?logo=python)
 ![support](https://img.shields.io/badge/support-supported-brightgreen) 
 
+![Pick an HCR dataset in the atlas, open it, and ask the assistant to show its cells by ROI quality](docs/media/hero.gif)
 
 AIND-aware Neuroglancer toolkit. Each project describes its data once, in a tested **project pack**. The pack's
 **view recipes** then turn a one-line request ("cell 74330 in R3", "this cell across all rounds") into a correct,
-consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and, later, a light in-app agent all drive
+consistently styled Neuroglancer view. Coding agents (over MCP), notebooks and the app's own chat assistant all drive
 the same recipes.
 
 > **Status:** phase 1, under construction. The pack format, the recipe engine (recipes → Neuroglancer links,
@@ -19,6 +20,52 @@ the same recipes.
 > review, the MCP server, the `ngw` CLI and the agent eval harness work. Design:
 > [docs/proposal.md](docs/proposal.md). Tracking: #3. Successor to
 > [neuroglancer-chat](https://github.com/AllenNeuralDynamics/neuroglancer-chat).
+
+## Tour
+
+```bash
+uv run ngw app --open    # Viewer, Atlas and Projects tabs, with the chat (add an Anthropic key in its settings)
+```
+
+**Chat that drives the viewer.** Ask in plain language; the assistant calls the workbench's tools (recipes, view
+edits, annotations, dataset search) and every call shows in the chat with its arguments and timing. Here it shows
+the Pvalb and Sst cells of P3 mouse 839909 with a pack recipe, then zooms to 300 µm and drops a labelled point.
+
+![The assistant runs a P3 recipe, then zooms and adds an annotation](docs/media/chat.gif)
+
+**Segmentation from a recipe.** Cell masks by type over the structural channel, one layer per type, with counts.
+
+![P3 mouse 839909, R1: Pvalb and Sst cells as masks](docs/media/segmentation.png)
+
+**Atlas of AIND datasets.** About 5,800 AIND assets with Neuroglancer views, from DocDB and S3, mapped by
+metadata, scale and appearance. Click a point for its thumbnail, metadata and every view; *Open in viewer* loads it in
+the live viewer. The *scale* layout places each dataset by voxel size and imaged volume, from synapses to whole
+brains. See [docs/atlas.md](docs/atlas.md).
+
+| Map, coloured by project | Scale: voxel size × imaged volume |
+|---|---|
+| ![Atlas map with a selected HCR dataset](docs/media/atlas.png) | ![Scale layout with an exaSPIM hover card](docs/media/atlas_scale.png) |
+
+**Bring your own link, and share the result.** Paste a Neuroglancer URL, an `s3://` state file or state JSON
+(Ctrl+V anywhere works), then copy a link to the current view, edits included, or download it as `.ng.json`.
+
+![Paste a shared view, open it, copy the link](docs/media/link.gif)
+
+**Meshes in 3D.** A shared view of HCR mouse 788406: the inhibitory types' coregistered cells as precomputed meshes
+next to the 405 channel.
+
+![Inhibitory cell types as 3D meshes, rotating](docs/media/meshes.gif)
+
+**Projects and their recipes.** A card per project pack: what its recipes use, example calls and prompts (click
+one to ask the assistant), and the recipe author. *View full recipe and context* shows every source file and
+exactly what the assistant is told about the project.
+
+| Recipe cards | Everything the assistant sees |
+|---|---|
+| ![Project cards](docs/media/projects.png) | ![Sources of the P3 pack](docs/media/projects_sources.png) |
+
+The media are recorded by [scripts/readme_media.py](scripts/readme_media.py) from a running app (the chat clips
+call the model; about $0.06 in total).
 
 ## Project packs
 
