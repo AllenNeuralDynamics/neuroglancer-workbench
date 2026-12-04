@@ -8,7 +8,7 @@ max_python_target_version: '3.13'
 min_python_target_version: '3.11'
 package_name: neuroglancer_workbench
 project_created_date: '2026-11-25'
-project_description: 'AIND-aware Neuroglancer toolkit: project packs of view recipes,
+project_description: 'Neuroglancer toolkit for Neural Dynamics (a/ND) data: project packs of view recipes,
     driven by MCP agents, notebooks and a light in-app agent'
 project_name: neuroglancer-workbench
 project_url: https://github.com/AllenNeuralDynamics/neuroglancer-workbench

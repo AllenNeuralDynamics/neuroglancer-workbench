@@ -1,10 +1,10 @@
 # Onboarding a project
 
-How to turn an AIND project into a pack: what to learn about the data first, what a pack must hold, and where
+How to turn a Neural Dynamics (a/ND) project into a pack: what to learn about the data first, what a pack must hold, and where
 caching or a different strategy buys large speedups. For the file format itself, see
 [authoring-packs.md](authoring-packs.md).
 
-## AIND scientific computing in one page
+## a/ND scientific computing in one page
 
 - **Data assets.** Every dataset is an immutable *data asset* in Code Ocean.
   - **Raw** assets are what came off a rig. **Derived** assets are made from others by a capsule or pipeline,
@@ -158,7 +158,7 @@ Projects on the same modality and pipeline share most of their data model. For e
 same layout as `hcr_ctl`'s. A **kit** holds that shared part: data-model sections, presets, recipes and review
 schemas. Packs `include` it and add only project context: discovery, context tables, extra recipes and examples.
 
-- **Kits** live in the packs repo's `kits/` ([neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs)). `aind.hcr` is the AIND HCR pipeline (fused
+- **Kits** live in the packs repo's `kits/` ([neuroglancer-workbench-packs](https://github.com/AllenNeuralDynamics/neuroglancer-workbench-packs)). `aind.hcr` is the a/ND HCR pipeline (fused
   channels, level-0 and level-2 masks, cell-by-gene tables, ROI classifier, the per-cell `cells` table) with seven
   recipes.
 - **Write a kit** when a second project shares a modality's layout. Move the shared parts out of the first pack,

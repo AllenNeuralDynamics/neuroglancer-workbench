@@ -60,14 +60,14 @@ flowchart LR
 
 ## What the assistant can do
 
-**Datasets and AIND assets**
+**Datasets and a/ND assets**
 
 | Tool | Does |
 |---|---|
 | `find_datasets` | Search the atlas: every word must match the name, mouse, project, genotype, genes or injections. Filters: `family` (hcr, smartspim, exaspim, mri, template), `labelled` (cells labelled by the genotype), `latest_only`. `sort_by` cells, spots, acquired or name. Each result lists its view kinds, location, cells, spots and spots per gene |
 | `similar_datasets` | Nearest datasets on the atlas map (`layout` all, metadata, appearance, scale) |
 | `open_dataset` | Open a dataset's best view, or a given kind (fused, atlas, tiles, spots), in the viewer |
-| `find_assets` | Any AIND asset in DocDB, any modality, raw or derived. Filters: mouse, project, name, modality, data level. Returns counts by modality and level plus the newest assets |
+| `find_assets` | Any a/ND asset in DocDB, any modality, raw or derived. Filters: mouse, project, name, modality, data level. Returns counts by modality and level plus the newest assets |
 | `list_projects`, `describe_project`, `describe_dataset`, `run_recipe`, `start_review`, … | The pack recipes and region reviews, as before |
 
 **The view** (coordinates in µm; `layer` may be part of a name, e.g. `488`)
@@ -182,7 +182,7 @@ The 8 tasks, each graded on the resulting viewer state rather than the reply tex
 5. Draw a 40 µm box there on a layer called `roi`.
 6. Turn off the axis lines and the scale bar.
 7. List the round's genes and spots per gene.
-8. Count the mouse's other AIND assets by modality.
+8. Count the mouse's other a/ND assets by modality.
 
 The headless-Chrome runs:
 1. Open the newest SmartSPIM brain with an Sst driver.
@@ -212,8 +212,7 @@ open it.
 | **Assistant** | Not available. Prompts are copied instead, to paste into the local app (`uv run ngw app`) |
 
 Without a server, the page answers its own `api/` calls in the browser (`installStaticApi` in `app.html`). Edits made
-in the viewer stay in Neuroglancer's own URL, because the page can't read a cross-origin viewer. Options for chat
-outside the local app (in the browser, or a shared server for the org) are in [deployment.md](deployment.md).
+in the viewer stay in Neuroglancer's own URL, because the page can't read a cross-origin viewer.
 
 ## Known limits
 

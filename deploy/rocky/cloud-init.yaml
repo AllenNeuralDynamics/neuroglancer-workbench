@@ -1,6 +1,6 @@
 #cloud-config
 # Rocky Linux 9 VM: the neuroglancer-workbench app as a systemd service behind nginx on port 8080, the one port the
-# org VPN lets through to these VMs (22 and 8080 only). Modelled on the neuroglancer-chat VM. See docs/deployment.md.
+# org VPN lets through to these VMs (22 and 8080 only). Modelled on the neuroglancer-chat VM.
 #
 #   browser -> nginx :8080 -> app  127.0.0.1:8771  (page, API, chat, atlas)
 #                          -> live Neuroglancer viewer 127.0.0.1:8772  (/v/, /events/, /action/, ...)
