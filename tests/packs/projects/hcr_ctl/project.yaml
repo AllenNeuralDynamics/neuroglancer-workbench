@@ -1,0 +1,33 @@
+schema_version: "0.1"
+
+id: hcr_ctl
+
+name: Cell Types & Learning - multi-round HCR
+
+description: >
+  Multi-round HCR of the same cortical tissue. Each round images different genes in a
+  separate session and is processed into its own fused volume. Cells are segmented once,
+  in R1; round-to-round registration warps R1's masks into every other round, so a cell_id
+  (R1's label) identifies the same cell in every round. Per-round centroids come from each
+  round's cell-by-gene table.
+
+owners: ["@mattjdavis"]
+authors: ["@mattjdavis"]    # wrote and reviewed the recipes; shown on the app's Projects card
+prompts:
+  - Show round R2 of mouse 800792 with the Hpse and Tac channels
+  - Take me to cell 4 in R2 and show its passport across rounds
+  - Show cells with at least 20 Slc17a7 spots, coloured by class
+  - Colour the R1 cells by ROI-classifier class and show only the merged ones
+  - Start a review of R2 for Hpse
+
+aind:
+  project_names: [Learning mFISH-V1omFISH]   # DocDB data_description.project_name (some 800792 records have none)
+  subjects: ["800792"]
+  modalities: [SPIM]
+
+include: [aind.hcr]          # HCR data model, presets and recipes (src/neuroglancer_workbench/kits/aind_hcr)
+
+discovery:
+  adapter: ophys_mfish_catalog   # AllenNeuralDynamics/ophys-mfish-dataset-catalog, mice/<mouse>.json
+  key: mouse
+  fields: [rounds, derived_assets]

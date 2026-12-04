@@ -1,0 +1,1 @@
+{"shape":[1,1,1243,9259,9262],"chunks":[1,1,128,128,128],"fill_value":0,"dtype":">u2","filters":[],"dimension_separator":"/","zarr_format":2,"order":"C","compressor":{"id":"zstd","level":3}}

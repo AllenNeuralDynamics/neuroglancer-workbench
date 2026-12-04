@@ -1,0 +1,22 @@
+id: cell_annotations
+description: >
+  For each round, a point layer of cells at their centroids in that round - all cells with
+  spots, or a chosen list. Shows which cells are present where across rounds.
+requires: [entities.cell]
+params:
+  mouse: {type: str}
+  rounds: {type: "list[str]", default: []}
+  cell_ids: {type: "list[int]", default: [], description: Cells to mark; empty marks every cell.}
+build:
+  - block: for_each
+    var: round
+    in: "{rounds}"
+    do:
+      - block: annotations_from_table
+        table: cell_centroids
+        name: "{round} cells"
+        filter: {cell_id: "{cell_ids}"}
+        unique_by: [cell_id]
+        centroid: [z, y, x]
+        properties: [cell_id]
+        preset: base.annotation_points

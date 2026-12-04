@@ -1,0 +1,57 @@
+id: cell_query
+description: >
+  Cells chosen by conditions on one round's per-cell table - spot counts per gene, volume, and
+  the ROI classifier's class and probabilities - as filled masks and/or points, optionally
+  coloured by a column. E.g. where ["Sst >= 5", "class = good"], color_by "Vip".
+requires: [tables.cells]
+params:
+  mouse: {type: str}
+  round: {type: str, default: R1}
+  where:
+    type: "list[str]"
+    default: []
+    description: >
+      Conditions that must all hold, each "<column> <op> <value>" with op = != < <= > >= in
+      "not in" ("in" values separated by |). Columns - cell_id, volume, z, y, x; one spot-count
+      column per gene of the round, named as in describe_dataset (e.g. Sst); class (good,
+      bad_ok, bad, merged); p_good, p_bad_ok, p_bad, p_merged. Empty selects every cell.
+  color_by:
+    type: str
+    default: ""
+    description: Column to colour by (numbers get a colour map, text one colour per value); empty for one colour.
+  colormap: {type: str, default: viridis, choices: [viridis, magma, coolwarm]}
+  masks: {type: bool, default: true, description: Show the cells as filled (level-2) masks.}
+  points: {type: bool, default: false, description: Show the cells as points at their centroids.}
+  max_points: {type: int, default: 5000, description: Points shown at most (a fixed sample).}
+  channels: {type: "list[str]", default: ["405"], description: Wavelengths shown under the cells.}
+build:
+  - block: image_channels
+    asset: fused_channel
+    round: "{round}"
+    wavelengths: "{channels}"
+    preset: hcr.default
+    visible: true
+  - block: segmentation
+    when: "{masks}"
+    asset: mask_l2
+    round: "{round}"
+    name: "{round} selected cells"
+    preset: hcr.roi_class
+    select_table: cells
+    select_column: cell_id
+    where: "{where}"
+    color_by: "{color_by}"
+    colormap: "{colormap}"
+  - block: annotations_from_table
+    when: "{points}"
+    table: cells
+    name: "{round} selected points"
+    where: "{where}"
+    centroid: [z, y, x]
+    limit: "{max_points}"
+    color_by: "{color_by}"
+    colormap: "{colormap}"
+    properties: [cell_id]
+    preset: hcr.cell_points
+  - block: view
+    preset: hcr.overview

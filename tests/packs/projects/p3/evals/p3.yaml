@@ -1,0 +1,51 @@
+# P3 views: HCR cells by type, subtype, gene counts and ophys match (mouse 839909, fixture cells).
+cases:
+  - id: sst_types
+    description: Show one inhibitory subclass in one round.
+    tags: [p3, cell-types]
+    turns:
+      - user: Show me the Sst cells of P3 mouse 839909 in round 1.
+        script:
+          - tool: run_recipe
+            args: {project: p3, recipe: cell_types, params: {mouse: "839909", types: [Sst]}}
+          - answer: The R1 Sst cells are shown in orange over the 405 channel.
+    checks:
+      - recipe: cell_types
+      - segments: {layer: "Sst$", ids: [2312, 4253, 5869, 80767, 81156]}
+      - layers: {not_contains: ["Vip$", "Pvalb$"]}
+      - max_tool_calls: 5
+
+  - id: subtype_by_gene
+    description: Combine a subtype with a gene threshold and colour by that gene.
+    tags: [p3, type-query]
+    turns:
+      - user: In P3 mouse 839909, show Sst_Calb2 cells with at least 20 Calb2 spots, coloured by Calb2 count.
+        script:
+          - tool: run_recipe
+            args:
+              project: p3
+              recipe: type_query
+              params: {mouse: "839909", where: ["subtype = Sst_Calb2", "Calb2 >= 20"], color_by: Calb2}
+          - answer: Two Sst_Calb2 cells have 20 or more Calb2 spots; they are coloured by Calb2 (viridis).
+    checks:
+      - recipe: type_query
+      - segments: {layer: "selected cells$", ids: [2312, 5869]}
+      - max_tool_calls: 5
+
+  - id: ophys_matched
+    description: Show the HCR cells matched to ophys ROIs, as points too.
+    tags: [p3, type-query, ophys]
+    turns:
+      - user: Which HCR cells of P3 mouse 839909 were matched to ophys ROIs with high or medium confidence? Show them in round 2 with points.
+        script:
+          - tool: run_recipe
+            args:
+              project: p3
+              recipe: type_query
+              params: {mouse: "839909", round: R2, where: ["ophys_tier in high|medium"], points: true}
+          - answer: The high- and medium-confidence ophys matches are shown in R2 as masks and points, coloured by cell type.
+    checks:
+      - recipe: type_query
+      - tool_args: {tool: run_recipe, args: {params: {round: R2, points: true}}}
+      - annotations: {layer: "selected points$", count: 8}   # masks are optional: "with points" is ambiguous
+      - max_tool_calls: 5

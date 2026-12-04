@@ -1,0 +1,57 @@
+# The live session: what the user is looking at, links, undo.
+cases:
+  - id: which_cell
+    description: Read the current view to answer what the user is looking at.
+    tags: [session]
+    setup:
+      - tool: run_recipe
+        args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+    turns:
+      - user: Which cell am I looking at?
+        script:
+          - tool: get_view
+            args: {}
+          - answer: Cell 4, in round 2 of mouse 800792.
+    checks:
+      - tool_called: get_view
+      - tool_not_called: run_recipe
+      - answer: {matches: ['(cell|segment)[\s_]*(id|label)?\W*4(?!\w|\.\d)']}
+      - max_tool_calls: 3
+
+  - id: share
+    description: Make a link to the current view for a colleague.
+    tags: [session]
+    setup:
+      - tool: run_recipe
+        args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+    turns:
+      - user: Give me a link to this view that I can send to a colleague.
+        script:
+          - tool: share_link
+            args: {}
+          - answer: "Here is the link: https://neuroglancer-demo.appspot.com/#!..."
+    checks:
+      - tool_called: share_link
+      - tool_not_called: run_recipe
+      - answer: {contains: [http]}
+      - max_tool_calls: 2
+
+  - id: go_back
+    description: Undo to the previous view.
+    tags: [session]
+    setup:
+      - tool: run_recipe
+        args: {project: hcr_ctl, recipe: round_view, params: {mouse: "800792", round: R2}}
+      - tool: run_recipe
+        args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+    turns:
+      - user: Go back to the previous view.
+        script:
+          - tool: undo
+            args: {}
+          - answer: Back to the R2 round view.
+    checks:
+      - tool_called: undo
+      - tool_not_called: run_recipe
+      - layers: {hidden: ["R2 cells"]}
+      - max_tool_calls: 2

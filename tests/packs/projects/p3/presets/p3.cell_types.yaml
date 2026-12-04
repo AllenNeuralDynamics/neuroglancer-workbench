@@ -1,0 +1,15 @@
+﻿id: p3.cell_types
+kind: segmentation
+extends: hcr.roi_class
+description: >
+  P3 cell-type colours (p3_dev plot_dff.GROUP_COLORS for the subclasses). Excitatory and Unassigned
+  are lighter greys than in the plots (0.3, 0.7), which are invisible on Neuroglancer's black.
+  Subtypes without a colour here get Tableau colours.
+settings:
+  colors:
+    Lamp5: "#DB7B8A"
+    Vip: "#A35BC3"
+    Sst: "#FF9900"
+    Pvalb: "#D7303A"
+    Excitatory: "#8C8C8C"
+    Unassigned: "#D9D9D9"

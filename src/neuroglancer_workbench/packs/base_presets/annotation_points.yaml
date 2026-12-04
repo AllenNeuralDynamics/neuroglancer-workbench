@@ -1,0 +1,8 @@
+id: annotation_points
+kind: annotation
+description: Point annotations from table rows, one colour, row columns kept as properties.
+settings:
+  shape: point
+  color: "#ffd400"
+  point_size: 6
+  keep_columns_as_properties: true

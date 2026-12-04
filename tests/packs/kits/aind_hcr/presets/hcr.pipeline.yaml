@@ -1,0 +1,16 @@
+id: hcr.pipeline
+kind: image
+extends: base.image
+description: Matches the processing pipeline's fused_ng.json (colours, fixed 90-1200 window, CH_<wl>:<gene> names).
+settings:
+  colors:
+    "405": "#ffffff"
+    "488": "#00ff00"
+    "514": "#ff0000"
+    "561": "#0000ff"
+    "594": "#00ffff"
+    "638": "#ff00ff"
+  contrast:
+    method: fixed
+    range: [90, 1200]
+  label: "CH_{wavelength}:{gene}"

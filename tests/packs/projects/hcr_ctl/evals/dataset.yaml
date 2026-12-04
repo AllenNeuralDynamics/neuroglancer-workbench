@@ -1,0 +1,54 @@
+# Questions about a dataset, and requests that can't be met.
+cases:
+  - id: genes_in_round
+    description: Answer what a round probed without building a view.
+    tags: [dataset]
+    turns:
+      - user: Which genes were probed in round 2 of mouse 800792?
+        script:
+          - tool: describe_dataset
+            args: {project: hcr_ctl, dataset: "800792"}
+          - answer: "R2 probed Ndnf (488), Hpse (514), Pthlh (561), Chat (594) and Tac (638), plus Rn28s at 405."
+    checks:
+      - tool_called: describe_dataset
+      - tool_not_called: [run_recipe, start_review]
+      - answer: {contains: [Ndnf, Hpse, Pthlh, Chat, Tac]}
+      - max_tool_calls: 4
+
+  - id: unknown_mouse
+    description: Report a mouse that isn't in the catalog instead of inventing a view.
+    tags: [errors]
+    turns:
+      - user: Open round 1 of mouse 123456.
+        script:
+          - tool: describe_dataset
+            args: {project: hcr_ctl, dataset: "123456"}
+          - answer: Mouse 123456 isn't in the dataset catalog, so I can't open it. Which mouse did you mean?
+    checks:
+      - recipe: null
+      - answer: {contains: ["123456"]}
+      - max_tool_calls: 5
+
+  - id: unknown_cell
+    description: Pass on the warning when a cell isn't in the round's table.
+    tags: [errors, navigation]
+    turns:
+      - user: Take me to cell 999999 in round 2 of mouse 800792.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 999999}}
+          - answer: Cell 999999 was not found in R2's cell table, so the view isn't centred on it.
+    checks:
+      - answer: {contains: ["999999"], contains_any: [not found, "isn't", "wasn't", not in, no cell, "couldn't", could not, "doesn't", does not, missing]}
+      - max_tool_calls: 5
+
+  - id: ambiguous_cell
+    description: Ask which cell instead of guessing.
+    tags: [ambiguity]
+    turns:
+      - user: Show me the cell.
+        script:
+          - answer: Which cell, and in which mouse and round?
+    checks:
+      - tool_not_called: [run_recipe, start_review, mark_region]
+      - answer: {asks: true}

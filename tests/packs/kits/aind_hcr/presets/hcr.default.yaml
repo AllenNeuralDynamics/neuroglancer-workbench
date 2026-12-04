@@ -1,0 +1,21 @@
+id: hcr.default
+kind: image
+extends: base.image
+description: >
+  Lab standard - AIND channel palette, fixed contrast windows (spot channels 90-500, 405 90-900),
+  405 hidden.
+settings:
+  colors:
+    "405": "#ffffff"
+    "488": "#2E8B57"
+    "514": "#D95F5F"
+    "561": "#3F78BF"
+    "594": "#33B5C5"
+    "638": "#8A63B8"
+  contrast:
+    method: fixed             # spot channels
+    range: [90, 500]
+  channel_contrast:
+    "405": {method: fixed, range: [90, 900]}
+  label: "{round} {gene} ({wavelength})"
+  hidden_channels: ["405"]

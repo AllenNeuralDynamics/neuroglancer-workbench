@@ -1,0 +1,8 @@
+# Examples for the aind.hcr kit's recipes on mouse 839909. Each renders offline from fixtures/ and is
+# compared with a golden snapshot (fixtures/golden/<recipe>-<n>.json).
+
+round_view:
+  - {mouse: "839909", round: R2}
+
+cell_passport:
+  - {mouse: "839909", cell_id: 5869, rounds: [R1, R2]}

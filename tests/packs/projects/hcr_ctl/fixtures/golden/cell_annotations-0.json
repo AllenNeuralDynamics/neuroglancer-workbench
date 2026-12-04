@@ -1,0 +1,167 @@
+{
+ "state": {
+  "dimensions": {
+   "x": [
+    1e-06,
+    "m"
+   ],
+   "y": [
+    1e-06,
+    "m"
+   ],
+   "z": [
+    1e-06,
+    "m"
+   ]
+  },
+  "layers": [
+   {
+    "annotationColor": "#ffd400",
+    "annotationProperties": [
+     {
+      "id": "cell_id",
+      "type": "float32"
+     }
+    ],
+    "annotations": [
+     {
+      "id": "1",
+      "point": [
+       48.64353256052013,
+       276.1776382655223,
+       55.42746223780183
+      ],
+      "props": [
+       1.0
+      ],
+      "type": "point"
+     },
+     {
+      "id": "4",
+      "point": [
+       366.23556378688835,
+       198.86260288595508,
+       59.52427466407414
+      ],
+      "props": [
+       4.0
+      ],
+      "type": "point"
+     },
+     {
+      "id": "6",
+      "point": [
+       52.31936625526976,
+       271.3990544623478,
+       57.11438500156102
+      ],
+      "props": [
+       6.0
+      ],
+      "type": "point"
+     },
+     {
+      "id": "14",
+      "point": [
+       218.4670492579531,
+       46.68308792332032,
+       60.48823052907939
+      ],
+      "props": [
+       14.0
+      ],
+      "type": "point"
+     }
+    ],
+    "name": "R1 cells",
+    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6.0);\n}",
+    "source": {
+     "transform": {
+      "outputDimensions": {
+       "x": [
+        1e-06,
+        "m"
+       ],
+       "y": [
+        1e-06,
+        "m"
+       ],
+       "z": [
+        1e-06,
+        "m"
+       ]
+      }
+     },
+     "url": "local://annotations"
+    },
+    "type": "annotation"
+   },
+   {
+    "annotationColor": "#ffd400",
+    "annotationProperties": [
+     {
+      "id": "cell_id",
+      "type": "float32"
+     }
+    ],
+    "annotations": [
+     {
+      "id": "4",
+      "point": [
+       283.4067778651966,
+       189.795546438906,
+       124.5
+      ],
+      "props": [
+       4.0
+      ],
+      "type": "point"
+     },
+     {
+      "id": "14",
+      "point": [
+       117.01403928286328,
+       30.509419666421945,
+       131.5
+      ],
+      "props": [
+       14.0
+      ],
+      "type": "point"
+     }
+    ],
+    "name": "R2 cells",
+    "shader": "void main() {\n  setColor(defaultColor());\n  setPointMarkerSize(6.0);\n}",
+    "source": {
+     "transform": {
+      "outputDimensions": {
+       "x": [
+        1e-06,
+        "m"
+       ],
+       "y": [
+        1e-06,
+        "m"
+       ],
+       "z": [
+        1e-06,
+        "m"
+       ]
+      }
+     },
+     "url": "local://annotations"
+    },
+    "type": "annotation"
+   }
+  ],
+  "layout": "xy",
+  "position": [
+   48.64353256052013,
+   276.1776382655223,
+   55.42746223780183
+  ]
+ },
+ "warnings": [
+  "R2 cells: cell_id [1, 6] not in table 'cell_centroids'"
+ ]
+}

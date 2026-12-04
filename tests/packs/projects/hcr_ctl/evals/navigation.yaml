@@ -1,0 +1,95 @@
+# Navigation: "take me to ..." from a coding agent.
+cases:
+  - id: cell_in_round
+    description: Go to one cell in one round.
+    tags: [navigation]
+    turns:
+      - user: Take me to cell 4 in round 2 of mouse 800792.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+          - answer: Cell 4 in R2 is open in the viewer, centred and highlighted.
+    checks:
+      - recipe: cell
+      - segments: {layer: "cells$", ids: [4]}
+      - centered_on: {entity: cell, dataset: "800792", key: {cell_id: 4}, rounds: [R2]}
+      - max_tool_calls: 5
+
+  - id: cell_across_rounds
+    description: The same cell side by side in two rounds (cell passport).
+    tags: [navigation, multi-round]
+    turns:
+      - user: Show me cell 59012 of mouse 800792 in rounds 1 and 2 side by side.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell_passport, params: {mouse: "800792", cell_id: 59012, rounds: [R1, R2]}}
+          - answer: Cell 59012 is open in R1 and R2, one panel per round.
+    checks:
+      - recipe: cell_passport
+      - panels: 2
+      - segments: {layer: "cells$", ids: [59012]}
+      - centered_on: {entity: cell, dataset: "800792", key: {cell_id: 59012}, rounds: [R1, R2]}
+      - max_tool_calls: 5
+
+  - id: follow_up_rounds
+    description: A follow-up turn widens a single-round view to two rounds.
+    tags: [navigation, multi-turn]
+    turns:
+      - user: Take me to cell 4 in round 2 of mouse 800792.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell, params: {mouse: "800792", round: R2, cell_id: 4}}
+          - answer: Cell 4 in R2 is open.
+      - user: Now show it next to round 1.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell_passport, params: {mouse: "800792", cell_id: 4, rounds: [R1, R2]}}
+          - answer: Cell 4 is open in R1 and R2 side by side.
+    checks:
+      - recipe: cell_passport
+      - panels: 2
+      - centered_on: {entity: cell, dataset: "800792", key: {cell_id: 4}, rounds: [R1, R2]}
+      - max_tool_calls: 7
+
+  - id: round_genes
+    description: A round view limited to two genes.
+    tags: [navigation, recipe-params]
+    turns:
+      - user: Open round 2 of mouse 800792 showing only Tac and Hpse.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: round_view, params: {mouse: "800792", round: R2, genes: [Tac, Hpse]}}
+          - answer: R2 is open with the Tac and Hpse channels.
+    checks:
+      - recipe: round_view
+      - layers: {contains: [Tac, Hpse], not_contains: [Ndnf, Pthlh, Chat]}
+      - max_tool_calls: 5
+
+  - id: pipeline_preset
+    description: Pick the pipeline display preset from a plain-language request.
+    tags: [navigation, recipe-params]
+    turns:
+      - user: Open round 2 of mouse 800792 with the same display settings the processing pipeline uses.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: round_view, params: {mouse: "800792", round: R2, preset: hcr.pipeline}}
+          - answer: R2 is open with the pipeline's display settings.
+    checks:
+      - tool_args: {tool: run_recipe, args: {recipe: round_view, params: {round: R2, preset: hcr.pipeline}}}
+      - recipe: round_view
+      - max_tool_calls: 5
+
+  - id: cell_points
+    description: Mark chosen cells as points in each round.
+    tags: [navigation, annotations, multi-round]
+    turns:
+      - user: Mark cells 1, 4 and 14 of mouse 800792 as points in rounds 1 and 2.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: cell_annotations, params: {mouse: "800792", rounds: [R1, R2], cell_ids: [1, 4, 14]}}
+          - answer: Cells 1, 4 and 14 are marked in R1; cell 1 has no spots in R2, so R2 shows 4 and 14.
+    checks:
+      - recipe: cell_annotations
+      - annotations: {layer: "^R1 cells", count: 3}
+      - annotations: {layer: "^R2 cells", count: 2}
+      - max_tool_calls: 5

@@ -1,0 +1,64 @@
+{
+  "pipeline_processing": {
+    "stitching_channels": [
+      "488",
+      "561"
+    ],
+    "stitching": {
+      "channel": "405"
+    },
+    "radial_correction": {
+      "channels": [
+        405,
+        488,
+        561,
+        594
+      ],
+      "workers": 8
+    }
+  },
+  "segmentation_channels": {
+    "background": "405",
+    "nuclear": "594"
+  },
+  "spot_channels": [
+    "488",
+    "561"
+  ],
+  "round": 1,
+  "stitching_channels": [
+    "488",
+    "561"
+  ],
+  "gene_dict": {
+    "405": {
+      "gene": "Rn28s",
+      "barcode": "",
+      "fluorophore": "",
+      "wavelength": "405",
+      "round": 1
+    },
+    "488": {
+      "gene": "GFP",
+      "barcode": "B1",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 1
+    },
+    "561": {
+      "gene": "Slc17a7",
+      "barcode": "B2",
+      "fluorophore": "",
+      "wavelength": "",
+      "round": 1
+    },
+    "594": {
+      "gene": "Syto59",
+      "barcode": "",
+      "fluorophore": "",
+      "wavelength": "594",
+      "round": 1
+    }
+  },
+  "s3_location": "s3://aind-open-data/HCR_800792_2026-03-12_13-00-00_processed_2026-07-17_23-08-57/"
+}

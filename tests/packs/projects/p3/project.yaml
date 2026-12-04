@@ -1,0 +1,82 @@
+schema_version: "0.1"
+id: p3
+name: P3 - ophys and HCR cell types (OpenScope)
+description: >
+  2-photon multiplane ophys (oddball/mismatch sessions in V1) and 3-round HCR of the same tissue.
+  HCR cells are typed (Excitatory; inhibitory Lamp5, Vip, Sst, Pvalb and their subtypes) and
+  matched to ophys ROIs. Views show HCR cells by type, gene counts, ROI quality and ophys match.
+  The HCR data model and recipes come from the aind.hcr kit; types, gene counts and ophys
+  matches come from the project's public HCR release.
+owners: ["@mattjdavis"]
+authors: ["@mattjdavis"]    # wrote and reviewed the recipes; shown on the app's Projects card
+prompts:
+  - Show the inhibitory cell types of mouse 839909 over the 405 channel
+  - Show Sst_Calb2 cells with at least 20 Calb2 spots, coloured by Calb2
+  - Which HCR cells have a high or medium ophys match? Colour them by cell type
+  - Show only the Pvalb cells in R2
+  - Open the passport of cell 5869 across R1 and R2
+aind:
+  project_names: [OpenScope]
+  subjects: ["839909"]
+  modalities: [SPIM, pophys]
+
+include: [aind.hcr]
+
+discovery:
+  adapter: aind_docdb      # the catalog doesn't list the release, so read DocDB directly
+  key: mouse
+  fields: [rounds, derived_assets]
+  options:
+    filter: {data_description.project_name: OpenScope}
+    fields:
+      rounds:
+        pattern: 'HCR_{key}_(?P<acq>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_processed_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
+        number_by: acq
+        label: "R{n}"
+      derived_assets.hcr_release: {pattern: 'openscope_hcr-release_.*'}
+      derived_assets.roi_classifier_3d: {pattern: 'HCR_{key}_.*_HCR-ROI-label_.*'}
+    pin:
+      # The ROI-label asset isn't tagged OpenScope in DocDB; this is the catalog's choice.
+      derived_assets.roi_classifier_3d: HCR_839909_2026-07-23_13-00-00_HCR-ROI-label_2026-08-26_07-02-47
+
+tables:
+  cell_metadata:
+    path: "s3://aind-open-data/{derived_assets.hcr_release}/HCR_{mouse}_cell_metadata.csv"
+    format: csv
+    columns: [cell_id, roi_quality, cell_class, cell_subclass, cell_subtype, ophys_tier, ophys_plane, ophys_n_sessions]
+    description: >
+      One row per HCR cell (84,278 for 839909): ROI-classifier class (roi_quality), cell class,
+      subclass and subtype from the inhibitory-GMM cell typing, and the FOV-direct ophys match
+      (ophys_tier high/medium/low, ophys_plane, ophys_n_sessions). Its *_centroid columns are not
+      checked against the masks; positions come from each round's cell_centroids instead.
+  cell_genes:
+    path: "s3://aind-open-data/{derived_assets.hcr_release}/HCR_{mouse}_cell_by_gene.csv"
+    format: csv
+    columns: [cell_id, GFP, Slc17a7, Calb2, Npy, Pvalb, Gad2, Vip, Sst]
+    description: >
+      Mixed (pre-unmixing) spot counts of all 8 genes across the 3 rounds: the counts the cell
+      types were called on (R1 GFP, Slc17a7; R2 Calb2, Npy, Pvalb; R3 Gad2, Vip, Sst).
+  typed_cells:
+    sql: >-
+      WITH pos AS (SELECT cell_id, first(z) AS z, first(y) AS y, first(x) AS x
+                   FROM cell_centroids GROUP BY cell_id)
+      SELECT m.cell_id, pos.z, pos.y, pos.x, g.* EXCLUDE (cell_id),
+             m.roi_quality AS roi_class, m.cell_class,
+             CASE m.cell_subclass WHEN 'Other' THEN 'Lamp5' ELSE m.cell_subclass END AS subclass,
+             m.cell_subtype AS subtype,
+             CASE WHEN m.cell_class = 'Inhibitory'
+                  THEN CASE m.cell_subclass WHEN 'Other' THEN 'Lamp5' ELSE m.cell_subclass END
+                  ELSE m.cell_class END AS cell_type,
+             m.ophys_tier, m.ophys_plane, m.ophys_n_sessions,
+             CASE WHEN m.ophys_tier IS NULL THEN 'no' ELSE 'yes' END AS ophys_matched
+      FROM cell_metadata m LEFT JOIN cell_genes g USING (cell_id) LEFT JOIN pos USING (cell_id)
+    coordinates:
+      units: voxel
+      grid: {asset: fused_channel, level: 0}
+    description: >
+      One row per typed HCR cell, for one round: cell_id; this round's centroid (z, y, x, level-0
+      voxels; blank when the cell has no spots in the round); spot counts of all 8 genes; roi_class
+      (good, bad_ok, bad, merged); cell_class; subclass (Lamp5, Vip, Sst, Pvalb; Lamp5 is the
+      typing's 'Other'); subtype (e.g. Sst_Calb2, Vip_Npy, Other_Npy); cell_type (Lamp5, Vip, Sst,
+      Pvalb, Excitatory, Unassigned); ophys_tier (high, medium, low), ophys_plane, ophys_n_sessions,
+      ophys_matched (yes/no).

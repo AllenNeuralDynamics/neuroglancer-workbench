@@ -1,0 +1,16 @@
+# ROI-classifier views: cells grouped by the 3D ROI classifier's most likely class.
+cases:
+  - id: merged_cells
+    description: Show only the cells the classifier calls merged, in one round.
+    tags: [classifier, recipe-params]
+    turns:
+      - user: Show me the cells the ROI classifier labelled as merged in round 2 of mouse 800792.
+        script:
+          - tool: run_recipe
+            args: {project: hcr_ctl, recipe: roi_classes, params: {mouse: "800792", round: R2, classes: [merged]}}
+          - answer: The merged cells of R2 are shown in purple over the 405 channel.
+    checks:
+      - recipe: roi_classes
+      - layers: {contains: ["merged$"], not_contains: ["good$", "bad$", "bad_ok$"]}
+      - segments: {layer: "merged$", ids: [1513, 1803]}
+      - max_tool_calls: 5

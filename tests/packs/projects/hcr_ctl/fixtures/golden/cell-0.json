@@ -1,0 +1,204 @@
+{
+ "state": {
+  "crossSectionScale": 0.05,
+  "dimensions": {
+   "c": [
+    1,
+    ""
+   ],
+   "t": [
+    0.001,
+    "s"
+   ],
+   "x": [
+    1e-06,
+    "m"
+   ],
+   "y": [
+    1e-06,
+    "m"
+   ],
+   "z": [
+    1e-06,
+    "m"
+   ]
+  },
+  "layers": [
+   {
+    "blend": "additive",
+    "name": "R2 Rn28s (405)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       900
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_405.zarr",
+    "type": "image",
+    "visible": false
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Ndnf (488)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#2E8B57\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_488.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Hpse (514)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#D95F5F\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_514.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Pthlh (561)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#3F78BF\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_561.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Chat (594)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#33B5C5\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_594.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "blend": "additive",
+    "name": "R2 Tac (638)",
+    "opacity": 1.0,
+    "shader": "#uicontrol vec3 color color(default=\"#8A63B8\")\n#uicontrol invlerp normalized\nvoid main() {\n  emitRGB(color * normalized());\n}",
+    "shaderControls": {
+     "normalized": {
+      "range": [
+       90,
+       500
+      ]
+     }
+    },
+    "source": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/image_tile_fusing/fused/channel_638.zarr",
+    "type": "image",
+    "visible": true
+   },
+   {
+    "hideSegmentZero": true,
+    "name": "R2 cells",
+    "notSelectedAlpha": 0.0,
+    "segments": [
+     "4"
+    ],
+    "selectedAlpha": 0.3,
+    "source": {
+     "transform": {
+      "inputDimensions": {
+       "d0": [
+        0.001,
+        "s"
+       ],
+       "d1": [
+        1,
+        ""
+       ],
+       "d2": [
+        1e-06,
+        "m"
+       ],
+       "d3": [
+        2.4505557964997545e-07,
+        "m"
+       ],
+       "d4": [
+        2.4505557964997545e-07,
+        "m"
+       ]
+      },
+      "outputDimensions": {
+       "c": [
+        1,
+        ""
+       ],
+       "t": [
+        0.001,
+        "s"
+       ],
+       "x": [
+        2.4505557964997545e-07,
+        "m"
+       ],
+       "y": [
+        2.4505557964997545e-07,
+        "m"
+       ],
+       "z": [
+        1e-06,
+        "m"
+       ]
+      }
+     },
+     "url": "zarr://s3://aind-open-data/HCR_800792_2026-03-18_13-00-00_processed_2026-07-15_23-36-04/cell_body_segmentation/segmentation_mask.zarr/0"
+    },
+    "type": "segmentation",
+    "visible": true
+   }
+  ],
+  "layout": "4panel",
+  "position": [
+   283.4067778651966,
+   189.795546438906,
+   124.5,
+   0.5,
+   0.5
+  ],
+  "projectionScale": 160.0,
+  "showAxisLines": false,
+  "showDefaultAnnotations": false,
+  "showScaleBar": true
+ },
+ "warnings": []
+}
